@@ -9,7 +9,7 @@ const int MAX_BOLTS = 32, MAX_PICKUPS = 24, MAX_VINES = 12;
 
 enum EnemyKind { Crawler, Jumper, Insect, Leopard, Shooter, Warrior, Fish };
 enum PickupKind { Health, Ammo, DamageBoost, SlowTime, DoubleJump };
-enum Mode { Title, Playing, Paused, StageClear, GameOver, Victory, Help };
+enum Mode { Title, Playing, Paused, StageClear, GameOver, Victory, Help, Story };
 
 struct Rect { float x, y, w, h; };
 
