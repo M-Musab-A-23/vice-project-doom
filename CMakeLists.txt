@@ -7,6 +7,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Link the C runtime statically on MSVC so the .exe needs no extra DLLs.
+# The policy default makes raylib (which declares an older CMake minimum) honour it too.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # raylib 5.5 is downloaded and built automatically.
 include(FetchContent)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -17,10 +22,6 @@ FetchContent_Declare(raylib
     GIT_TAG 5.5
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(raylib)
-
-if(MSVC)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
 
 # Gameplay simulation (no rendering dependencies) shared by the game and tests.
 add_library(vice_core STATIC src/game.cpp)
