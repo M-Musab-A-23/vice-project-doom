@@ -446,7 +446,7 @@ void frame(App& a, float dt) {
     // ---- simulation ----
     if (g.mode == Playing) {
         Input in = readInput(a);
-        if (backPressed()) { g.mode = Paused; a.audio.play(S_SELECT); }
+        if (backPressed()) { g.mode = Paused; a.modeTime = 0; a.audio.play(S_SELECT); }
         else if (a.fx.hitStop > 0) a.fx.hitStop -= dt;
         else updateGame(g, in, dt);
         a.stageIntro = std::fmax(0, a.stageIntro - dt);
