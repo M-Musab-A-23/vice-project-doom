@@ -1,0 +1,24 @@
+# Build output
+build/
+build-*/
+out/
+release/
+dist/
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+*.zip
+
+# IDE and OS files
+.vs/
+.vscode/
+.idea/
+*.user
+.DS_Store
+Thumbs.db
+
+# Previous 2D prototype (kept locally only)
+legacy-2d/
