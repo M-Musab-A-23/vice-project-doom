@@ -119,10 +119,10 @@ Audio is synthesised at startup: every sound effect and a separate music track f
 
 You need CMake 3.16+ and a C++17 compiler. raylib 5.5 is downloaded automatically during configuration.
 
-**Windows (Visual Studio 2022)**
+**Windows (Visual Studio 2022 or newer)**
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -A x64
 cmake --build build --config Release
 .\build\Release\ViceProjectDoom.exe
 ```
