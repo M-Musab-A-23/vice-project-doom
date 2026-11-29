@@ -4,6 +4,8 @@
 #include "game.h"
 #include "renderer.h"
 #include "scene.h"
+#define GLFW_INCLUDE_NONE
+#include "GLFW/glfw3.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +17,37 @@
 namespace {
 
 Font fontDisplay, fontBody;
+
+// ---------------------------------------------------------------------------
+// Tap capture. raylib reads key and button *states* once per frame, so a press
+// and release that both land inside one frame would be lost. Key taps are read
+// from raylib's press queue and mouse clicks are latched by a GLFW callback.
+// ---------------------------------------------------------------------------
+bool keyTapped[512] = {};
+bool mouseLatch[3] = {}, mouseClicked[3] = {};
+GLFWmousebuttonfun previousMouseCallback = nullptr;
+
+void mouseButtonCallback(GLFWwindow* w, int button, int action, int mods) {
+    if (action == GLFW_PRESS && button >= 0 && button < 3) mouseLatch[button] = true;
+    if (previousMouseCallback) previousMouseCallback(w, button, action, mods);
+}
+
+void installInputHooks() {
+    if (GLFWwindow* w = glfwGetCurrentContext()) previousMouseCallback = glfwSetMouseButtonCallback(w, mouseButtonCallback);
+}
+
+// Called once at the start of each frame, after raylib has polled events.
+void collectTaps() {
+    for (bool& k : keyTapped) k = false;
+    for (int key = GetKeyPressed(); key > 0; key = GetKeyPressed())
+        if (key < 512) keyTapped[key] = true;
+    for (int b = 0; b < 3; b++) { mouseClicked[b] = mouseLatch[b]; mouseLatch[b] = false; }
+}
+
+bool keyTap(int key) { return IsKeyPressed(key) || (key > 0 && key < 512 && keyTapped[key]); }
+bool keyHeld(int key) { return IsKeyDown(key) || keyTap(key); }
+bool mouseTap(int b) { return IsMouseButtonPressed(b) || mouseClicked[b]; }
+bool mouseHeld(int b) { return IsMouseButtonDown(b) || mouseClicked[b]; }
 const float FOV = 36.0f, CAM_DIST = 21.5f;
 
 struct App {
@@ -115,16 +148,16 @@ bool cursorToGame(const Camera3D& cam, float& gx, float& gy) {
 int weaponCycle = 0;
 Input readInput(App& a) {
     Input in;
-    in.left = IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT);
-    in.right = IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT);
-    in.up = IsKeyDown(KEY_W) || IsKeyDown(KEY_UP);
-    in.down = IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN);
-    in.jump = IsKeyDown(KEY_SPACE);
-    in.attack = IsKeyDown(KEY_F) || IsKeyDown(KEY_J) || IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    in.grab = IsKeyDown(KEY_E) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
-    if (IsKeyDown(KEY_ONE)) in.weapon = 1;
-    if (IsKeyDown(KEY_TWO)) in.weapon = 2;
-    if (IsKeyDown(KEY_THREE)) in.weapon = 3;
+    in.left = keyHeld(KEY_A) || keyHeld(KEY_LEFT);
+    in.right = keyHeld(KEY_D) || keyHeld(KEY_RIGHT);
+    in.up = keyHeld(KEY_W) || keyHeld(KEY_UP);
+    in.down = keyHeld(KEY_S) || keyHeld(KEY_DOWN);
+    in.jump = keyHeld(KEY_SPACE);
+    in.attack = keyHeld(KEY_F) || keyHeld(KEY_J) || mouseHeld(MOUSE_BUTTON_LEFT);
+    in.grab = keyHeld(KEY_E) || mouseHeld(MOUSE_BUTTON_RIGHT);
+    if (keyHeld(KEY_ONE)) in.weapon = 1;
+    if (keyHeld(KEY_TWO)) in.weapon = 2;
+    if (keyHeld(KEY_THREE)) in.weapon = 3;
     float wheel = GetMouseWheelMove();
     if (wheel != 0) in.weapon = ((a.game.p.weapon - 1 + (wheel < 0 ? 1 : 2)) % 3) + 1;
     float gx, gy;
@@ -152,15 +185,15 @@ Input readInput(App& a) {
 }
 
 bool confirmPressed() {
-    return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || (IsGamepadAvailable(0) && (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT)));
+    return keyTap(KEY_ENTER) || keyTap(KEY_KP_ENTER) || keyTap(KEY_SPACE) || (IsGamepadAvailable(0) && (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT)));
 }
 bool backPressed() {
-    return IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P) || (IsGamepadAvailable(0) && (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)));
+    return keyTap(KEY_ESCAPE) || keyTap(KEY_P) || (IsGamepadAvailable(0) && (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)));
 }
 int menuMove() {
     int d = 0;
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) d = -1;
-    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) d = 1;
+    if (keyTap(KEY_UP) || keyTap(KEY_W)) d = -1;
+    if (keyTap(KEY_DOWN) || keyTap(KEY_S)) d = 1;
     if (IsGamepadAvailable(0)) {
         if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_UP)) d = -1;
         if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN)) d = 1;
@@ -190,7 +223,7 @@ int menu(App& a, const char* const* items, int count, float cy) {
             DrawRectangleRoundedLinesEx(r, 0.3f, 6, 2 * s, C_CYAN);
         }
         textC(fontDisplay, items[i], GetScreenWidth() / 2.0f, y + 9 * s, 22, sel ? C_WHITEISH : Color{150, 175, 195, 255}, 3);
-        if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) chosen = i;
+        if (hover && mouseTap(MOUSE_BUTTON_LEFT)) chosen = i;
     }
     if (confirmPressed()) chosen = a.menuIndex;
     if (chosen >= 0) a.audio.play(S_PICKUP, 0.5f, 1.2f);
@@ -396,8 +429,10 @@ void frame(App& a, float dt) {
     a.modeTime += dt;
     if (IsWindowResized() || GetScreenWidth() != a.renderer.width() || GetScreenHeight() != a.renderer.height())
         a.renderer.resize(GetScreenWidth(), GetScreenHeight());
-    if (IsKeyPressed(KEY_F11) || ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))) ToggleBorderlessWindowed();
-    if (IsKeyPressed(KEY_M)) a.audio.toggleMute();
+    collectTaps();
+    bool altEnter = (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && keyTap(KEY_ENTER);
+    if (keyTap(KEY_F11) || altEnter) { ToggleBorderlessWindowed(); keyTapped[KEY_ENTER] = false; }
+    if (keyTap(KEY_M)) a.audio.toggleMute();
 
     bool titleLike = g.mode == Title || g.mode == Help;
     if (g.mode != a.lastMode) {
@@ -495,7 +530,7 @@ void frame(App& a, float dt) {
         row(3, win && g.deaths == 0 ? "SCORE  (FLAWLESS +5000)" : "SCORE", buf, C_GOLD);
         if (a.modeTime > 0.8f && int(a.time * 2) % 2 == 0)
             textC(fontBody, win ? "PRESS ENTER TO RETURN TO TITLE" : "PRESS ENTER FOR THE NEXT STAGE", W / 2, py + 250 * s, 24, C_WHITEISH, 3);
-        if (a.modeTime > 0.8f && (confirmPressed() || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))) {
+        if (a.modeTime > 0.8f && (confirmPressed() || mouseTap(MOUSE_BUTTON_LEFT))) {
             if (win) g.mode = Title; else startStage(a, g.level + 1);
         }
     } else if (g.mode == GameOver) {
@@ -591,6 +626,7 @@ int main(int argc, char** argv) {
     SetWindowMinSize(960, 540);
     SetExitKey(KEY_NULL);
     makeWindowIcon();
+    installInputHooks();
     loadFonts();
     static App app;
     if (!app.renderer.init(GetScreenWidth(), GetScreenHeight())) {
