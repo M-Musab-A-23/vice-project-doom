@@ -336,7 +336,7 @@ void drawHUD(App& a) {
         textC(fontBody, pu.text, sp.x, sp.y, size + 4, alpha(pu.color, al), 2);
     }
     // Stage intro banner
-    if (a.stageIntro > 0) {
+    if (a.stageIntro > 0 && a.game.mode == Playing) {
         float t = 3.0f - a.stageIntro;
         float in = std::fmin(1.0f, t * 3), out = std::fmin(1.0f, a.stageIntro * 2);
         float al = std::fmin(in, out);
