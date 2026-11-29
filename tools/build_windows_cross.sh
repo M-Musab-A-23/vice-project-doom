@@ -20,7 +20,7 @@ if [ ! -f "$WORK/libraylib.a" ]; then
   $ZIG ar rcs "$WORK/libraylib.a" "$WORK"/obj/*.o
 fi
 cd "$ROOT/src"
-$ZIG c++ -target x86_64-windows-gnu -std=c++17 -O2 -I"$WORK/raylib/src" \
+$ZIG c++ -target x86_64-windows-gnu -std=c++17 -O2 -I"$WORK/raylib/src" -I"$WORK/raylib/src/external/glfw/include" \
   main.cpp game.cpp renderer.cpp scene.cpp audio.cpp resource.rc "$WORK/libraylib.a" \
   -lopengl32 -lgdi32 -lwinmm -lshell32 -luser32 -Wl,--subsystem,windows \
   -o "$ROOT/release/ViceProjectDoom.exe"

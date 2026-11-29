@@ -35,6 +35,8 @@ if(WIN32)
     target_sources(ViceProjectDoom PRIVATE src/resource.rc)
 endif()
 target_link_libraries(ViceProjectDoom PRIVATE vice_core raylib)
+# GLFW header (bundled with raylib) for the input tap hooks
+target_include_directories(ViceProjectDoom PRIVATE ${raylib_SOURCE_DIR}/src/external/glfw/include)
 
 if(MSVC)
     target_link_options(ViceProjectDoom PRIVATE /ENTRY:mainCRTStartup)
