@@ -337,16 +337,20 @@ void drawHUD(App& a) {
     }
     // Stage intro banner
     if (a.stageIntro > 0 && a.game.mode == Playing) {
-        float t = 3.0f - a.stageIntro;
+        float t = 3.8f - a.stageIntro;
         float in = std::fmin(1.0f, t * 3), out = std::fmin(1.0f, a.stageIntro * 2);
         float al = std::fmin(in, out);
         float y = GetScreenHeight() * 0.34f;
-        DrawRectangle(0, int(y - 10 * s), int(W), int(110 * s), alpha({4, 10, 20, 190}, al));
+        DrawRectangle(0, int(y - 10 * s), int(W), int(160 * s), alpha({4, 10, 20, 190}, al));
         DrawRectangle(0, int(y - 10 * s), int(W * in), int(2 * s), alpha(C_CYAN, al));
-        DrawRectangle(int(W * (1 - in)), int(y + 98 * s), int(W), int(2 * s), alpha(C_CYAN, al));
+        DrawRectangle(int(W * (1 - in)), int(y + 148 * s), int(W), int(2 * s), alpha(C_CYAN, al));
         std::snprintf(buf, sizeof buf, "STAGE %d", g.level + 1);
         textC(fontBody, buf, W / 2, y, 24, alpha(C_GOLD, al), 8);
         glowC(fontDisplay, levelName(g.level), W / 2 + (1 - in) * 80 * s, y + 30 * s, 44, alpha(C_WHITEISH, al), alpha({40, 200, 255, 120}, al), 4);
+        const char* briefs[] = {"The first outbreak. Cross the site before the Gel reaches the streets.",
+                                "The Gel ships out at sunset. Fight through the docks.",
+                                "The source lies beyond the waterfalls. End it."};
+        textC(fontBody, briefs[g.level % 3], W / 2, y + 120 * s, 22, alpha(C_WHITEISH, al), 2);
     }
 }
 
@@ -378,10 +382,37 @@ void drawControls(App&) {
     textC(fontBody, "ENTER / ESC  to go back", W / 2, GetScreenHeight() - 50 * s, 20, C_GOLD);
 }
 
+void drawStory(App& a) {
+    float s = ui(), W = float(GetScreenWidth()), H = float(GetScreenHeight());
+    glowC(fontDisplay, "THE STORY", W / 2, 54 * s, 44, C_WHITEISH, {40, 200, 255, 120}, 6);
+    textC(fontBody, "VICE  //  2139", W / 2, 112 * s, 22, C_GOLD, 6);
+    const char* lines[] = {
+        "The city of Vice never sleeps. Its towers climb higher every year, its harbour moves the",
+        "cargo of half the coast, and beyond its walls lie the cliffs and waterfalls of the jungle.",
+        "",
+        "Then the Gel arrived: a glowing ooze leaking from a sealed shipment at a downtown",
+        "construction site. Anything it touched changed. Crawlers grew spikes. Insects swelled.",
+        "Animals hunted in packs, and whole tribes in the jungle fell under its spell.",
+        "",
+        "Quinn Hart, a former special-operations agent, has traced the shipments through the",
+        "docks to their source. The Gel isn't spreading on its own. Someone is moving it toward the city.",
+        "",
+        "Armed with a laser whip, a Magnum and a belt of grenades, Quinn has one night to cut the",
+        "supply line: from the half-built towers, through Ricardo Port, to the heart of the jungle.",
+    };
+    float pw = 900 * s;
+    panel(W / 2 - pw / 2, 150 * s, pw, 12 * 34 * s + 36 * s);
+    float al = std::fmin(1.0f, a.modeTime * 1.5f);
+    for (int i = 0; i < 12; i++)
+        textC(fontBody, lines[i], W / 2, 168 * s + i * 34 * s, 22, alpha(i >= 10 ? C_CYAN : C_WHITEISH, al));
+    textC(fontBody, "The city doesn't know it needs saving. Quinn is going anyway.", W / 2, 150 * s + 12 * 34 * s + 56 * s, 24, alpha(C_GOLD, al), 2);
+    if (int(a.time * 2) % 2 == 0) textC(fontBody, "ENTER  to begin the mission     ESC  to go back", W / 2, H - 50 * s, 20, C_WHITEISH, 2);
+}
+
 void startStage(App& a, int level) {
     loadLevel(a.game, level);
     a.game.mode = Playing;
-    a.stageIntro = 3.0f;
+    a.stageIntro = 3.8f;
     a.hintTime = level == 0 ? 9.0f : 0.0f;
     a.audio.setTrack(level);
     updateCamera(a, a.game, 0, true);
@@ -434,7 +465,7 @@ void frame(App& a, float dt) {
     if (keyTap(KEY_F11) || altEnter) { ToggleBorderlessWindowed(); keyTapped[KEY_ENTER] = false; }
     if (keyTap(KEY_M)) a.audio.toggleMute();
 
-    bool titleLike = g.mode == Title || g.mode == Help;
+    bool titleLike = g.mode == Title || g.mode == Help || g.mode == Story;
     if (g.mode != a.lastMode) {
         if (g.mode == StageClear) { a.audio.play(S_CLEAR, 0.9f); a.stageKills[g.level] = g.kills; a.stageTime[g.level] = int(g.elapsed); }
         if (g.mode == Victory) { a.audio.play(S_CLEAR, 1.0f, 0.9f); a.stageKills[2] = g.kills; a.stageTime[2] = int(g.elapsed); a.audio.setTrack(3); }
@@ -483,15 +514,21 @@ void frame(App& a, float dt) {
         textC(fontDisplay, "PROJECT  DOOM", W / 2, H * 0.13f + 128 * s, 34, alpha(C_CYAN, intro), 14);
         textC(fontBody, "2139  //  QUINN HART VS THE GEL", W / 2, H * 0.13f + 176 * s, 22, alpha(C_GOLD, intro), 4);
         DrawRectangleGradientV(0, int(H * 0.5f), int(W), int(H * 0.5f), {2, 6, 14, 0}, {2, 6, 14, 170});
-        panel(W / 2 - 200 * s, H * 0.58f - 20 * s, 400 * s, 196 * s, {4, 10, 22, 200});
-        const char* items[] = {"START MISSION", "CONTROLS", "QUIT"};
-        int c = menu(a, items, 3, H * 0.58f);
+        panel(W / 2 - 200 * s, H * 0.56f - 20 * s, 400 * s, 248 * s, {4, 10, 22, 200});
+        const char* items[] = {"START MISSION", "STORY", "CONTROLS", "QUIT"};
+        int c = menu(a, items, 4, H * 0.56f);
         if (c == 0) newRun(a);
-        if (c == 1) g.mode = Help;
-        if (c == 2) a.quit = true;
+        if (c == 1) g.mode = Story;
+        if (c == 2) g.mode = Help;
+        if (c == 3) a.quit = true;
         text(fontBody, "v" GAME_VERSION, 16 * s, H - 34 * s, 18, {120, 140, 160, 255});
         std::string credit = "A game by Muhammad Musab Abdullah";
         text(fontBody, credit, W - textW(fontBody, credit, 18) - 16 * s, H - 34 * s, 18, {120, 140, 160, 255});
+    } else if (g.mode == Story) {
+        dim(0.8f);
+        drawStory(a);
+        if (backPressed() && a.modeTime > 0.1f) g.mode = Title;
+        else if (confirmPressed() && a.modeTime > 0.1f) newRun(a);
     } else if (g.mode == Help) {
         dim(0.75f);
         drawControls(a);
@@ -576,6 +613,10 @@ void capture(App& a, const char* dir) {
     a.game.mode = Title; a.lastMode = -1;
     for (int i = 0; i < 40; i++) frame(a, 1 / 30.0f);
     shot("title");
+    a.game.mode = Story;
+    for (int i = 0; i < 40; i++) frame(a, 1 / 30.0f);
+    shot("story");
+    a.game.mode = Title;
     for (int level = 0; level < 3; level++) {
         newGame(a.game, 99); startStage(a, level);
         const float starts[3] = {150, 1700, 1060};
