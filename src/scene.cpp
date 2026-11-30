@@ -27,6 +27,46 @@ Vector3 enemyCenter(const Enemy& e) {
 // ---------------------------------------------------------------------------
 StageLook stageLook(int level) {
     StageLook L{};
+    if (level == 3) { // neon district: rain, magenta and cyan signage
+        L.skyTop = rgb(10, 4, 26); L.skyHorizon = rgb(96, 24, 86);
+        L.skySun = rgb(255, 120, 220); L.sunScreen = {0.2f, 0.8f}; L.sunSize = 0.03f;
+        L.sunDir = {-0.3f, -0.8f, -0.5f}; L.sunColor = rgb(120, 90, 170);
+        L.skyAmb = rgb(64, 44, 96); L.groundAmb = rgb(46, 22, 44);
+        L.fogColor = rgb(62, 26, 72); L.fogDensity = 0.0135f;
+        L.stars = 0.25f; L.clouds = 0.7f; L.exposure = 1.2f; L.bloom = 1.0f;
+        L.grade = {1.03f, 0.95f, 1.08f};
+        return L;
+    }
+    if (level == 4) { // frozen dam: overcast snow light
+        L.skyTop = rgb(140, 160, 190); L.skyHorizon = rgb(226, 232, 242);
+        L.skySun = rgb(255, 250, 240); L.sunScreen = {0.66f, 0.72f}; L.sunSize = 0.04f;
+        L.sunDir = {0.4f, -0.62f, -0.6f}; L.sunColor = rgb(225, 232, 245);
+        L.skyAmb = rgb(150, 166, 192); L.groundAmb = rgb(130, 134, 145);
+        L.fogColor = rgb(196, 208, 224); L.fogDensity = 0.0095f;
+        L.stars = 0.0f; L.clouds = 0.9f; L.exposure = 0.8f; L.bloom = 0.4f;
+        L.grade = {0.97f, 1.0f, 1.06f};
+        return L;
+    }
+    if (level == 5) { // volcanic mine: lava glow, smoke
+        L.skyTop = rgb(8, 3, 3); L.skyHorizon = rgb(64, 16, 6);
+        L.skySun = rgb(255, 120, 40); L.sunScreen = {0.5f, 0.1f}; L.sunSize = 0.0f;
+        L.sunDir = {0.2f, -0.9f, -0.3f}; L.sunColor = rgb(110, 64, 44);
+        L.skyAmb = rgb(46, 32, 30); L.groundAmb = rgb(72, 28, 12);
+        L.fogColor = rgb(34, 14, 8); L.fogDensity = 0.012f;
+        L.stars = 0.0f; L.clouds = 0.0f; L.exposure = 1.0f; L.bloom = 0.7f;
+        L.grade = {1.05f, 0.97f, 0.92f};
+        return L;
+    }
+    if (level == 6) { // syndicate lab: cold fluorescent, green gel
+        L.skyTop = rgb(4, 8, 10); L.skyHorizon = rgb(10, 30, 28);
+        L.skySun = rgb(120, 255, 180); L.sunScreen = {0.5f, 0.9f}; L.sunSize = 0.0f;
+        L.sunDir = {0.3f, -0.9f, -0.4f}; L.sunColor = rgb(130, 160, 160);
+        L.skyAmb = rgb(52, 72, 78); L.groundAmb = rgb(22, 34, 34);
+        L.fogColor = rgb(10, 26, 26); L.fogDensity = 0.02f;
+        L.stars = 0.0f; L.clouds = 0.0f; L.exposure = 1.15f; L.bloom = 0.95f;
+        L.grade = {0.95f, 1.03f, 1.0f};
+        return L;
+    }
     if (level == 0) { // construction site at night, sodium work lights
         L.skyTop = rgb(6, 8, 22); L.skyHorizon = rgb(70, 38, 60);
         L.skySun = rgb(200, 210, 255); L.sunScreen = {0.78f, 0.78f}; L.sunSize = 0.035f;
@@ -102,6 +142,7 @@ static Vector3 enemyColor(int kind) {
         case Brute: return rgb(120, 255, 80);
         case Drone: return rgb(255, 70, 60);
         case Spitter: return rgb(190, 255, 70);
+        case Boss: return rgb(120, 255, 90);
         default: return rgb(90, 220, 255);
     }
 }
@@ -152,6 +193,7 @@ void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt
         FxState fresh; fresh.level = g.level;
         fresh.shotSerial = g.shotSerial; fresh.hitSerial = g.hitSerial; fresh.pickupSerial = g.pickupSerial;
         fresh.impactSerial = g.bulletImpactSerial; fresh.specialSerial = g.specialSerial;
+        fresh.lavaSerial = g.lavaSerial; fresh.bossSerial = g.bossAttackSerial; fresh.bossPhase = g.bossPhase > 0 ? g.bossPhase : 1;
         fresh.jumpSerial = g.jumpSerial; fresh.boltSerial = g.boltSerial; fresh.explodeSerial = g.explodeSerial;
         fresh.deaths = g.deaths; fresh.score = g.score; fresh.lives = p.lives; fresh.healthSerial = g.healthSerial;
         for (int i = 0; i < MAX_ENEMIES; i++) { fresh.enemyActive[i] = g.enemies[i].active; fresh.enemySpawned[i] = g.enemies[i].spawned; }
@@ -398,7 +440,61 @@ void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt
 
     // Ambient emitters
     float cx = WX(p.x);
-    if (g.level == 0) {
+    if (g.lavaSerial != fx.lavaSerial) {
+        fx.lavaSerial = g.lavaSerial;
+        Vector3 f = {cx, 1.0f, 0};
+        spark(r, f, rgb(255, 150, 40), 60, 8, 0.8f, 0.3f);
+        smoke(r, f, rgb(60, 50, 46), 14, 0.8f, 1.6f, 1.6f);
+        play(S_EXPLODE, 0.7f, 1.3f); play(S_DEATH, 0.8f);
+    }
+    if (g.bossAttackSerial != fx.bossSerial) {
+        fx.bossSerial = g.bossAttackSerial;
+        if (g.bossIndex >= 0 && g.enemies[g.bossIndex].active) {
+            Vector3 bc = enemyCenter(g.enemies[g.bossIndex]);
+            bool phaseChange = g.bossPhase != fx.bossPhase;
+            fx.bossPhase = g.bossPhase;
+            spark(r, Vector3Add(bc, {0, 0.6f, 0}), rgb(120, 255, 90), phaseChange ? 60 : 14, phaseChange ? 9 : 4, 0.6f, 0.25f);
+            play(S_BOLT, 0.8f, 0.45f);
+            if (phaseChange && g.bossPhase > 1) {
+                play(S_DEATH, 1.0f, 0.5f); fx.shake = 1.0f;
+                fx.popups.push_back({Vector3Add(bc, {0, 2.2f, 0}), g.bossPhase == 2 ? "THE OVERLORD IS ENRAGED" : "FINAL FORM", {255, 90, 90, 255}, 2.2f});
+            } else fx.shake = std::fmax(fx.shake, 0.35f);
+        }
+    }
+    if (g.bossDefeated > 0 && g.bossDefeated < 2.4f && GetRandomValue(0, 100) < 30 && g.bossIndex >= 0) {
+        Vector3 bc = {WX(fx.enemyX[g.bossIndex]), WY(fx.enemyY[g.bossIndex]), 0};
+        Vector3 at = Vector3Add(bc, {frand(-1.2f, 1.2f), frand(-1.5f, 1.5f), 0.3f});
+        spark(r, at, rgb(120, 255, 90), 24, 6, 0.6f, 0.3f);
+        smoke(r, at, rgb(50, 70, 50), 4, 0.5f, 1.4f, 1.4f);
+        if (GetRandomValue(0, 100) < 30) play(S_EXPLODE, 0.6f, frand(0.8f, 1.2f));
+        fx.shake = std::fmax(fx.shake, 0.5f);
+    }
+    if (g.level == 3) {
+        for (int k = 0; k < 6; k++) {
+            Particle q{}; q.pos = {cx + frand(-18, 18), frand(10, 16), frand(-4, 4)}; q.vel = {-1.5f, -18, 0};
+            q.color = rgb(170, 190, 230); q.life = q.maxLife = 0.7f; q.size = 0.05f; q.endSize = 0.05f; q.blend = P_ALPHA; r.emit(q);
+        }
+        if (GetRandomValue(0, 100) < 40) {
+            Particle q{}; q.pos = {cx + frand(-14, 14), 2.05f, frand(-2, 2)}; q.vel = {0, 1.2f, 0};
+            q.color = rgb(200, 210, 240); q.life = q.maxLife = 0.25f; q.size = 0.12f; q.endSize = 0.3f; q.blend = P_ALPHA; r.emit(q);
+        }
+    } else if (g.level == 4) {
+        for (int k = 0; k < 3; k++) {
+            Particle q{}; q.pos = {cx + frand(-20, 20), frand(8, 16), frand(-6, 5)}; q.vel = {frand(-1.5f, -0.5f), frand(-2.2f, -1.2f), frand(-0.2f, 0.2f)};
+            q.color = rgb(245, 248, 255); q.life = q.maxLife = frand(4, 7); q.size = 0.09f; q.endSize = 0.09f; q.blend = P_ALPHA; r.emit(q);
+        }
+    } else if (g.level == 5) {
+        if (GetRandomValue(0, 100) < 60) {
+            Particle q{}; q.pos = {cx + frand(-18, 18), 0.8f, frand(-4, 3)}; q.vel = {frand(-0.3f, 0.3f), frand(1, 2.5f), 0};
+            q.color = rgb(255, 140, 50); q.life = q.maxLife = frand(1.5f, 3); q.size = 0.07f; q.endSize = 0.02f; q.blend = P_ADD; q.drag = 0.2f; r.emit(q);
+        }
+    } else if (g.level == 6) {
+        if (GetRandomValue(0, 100) < 25) {
+            float x = std::round((cx + frand(-18, 18) - 3) / 8) * 8 + 3;
+            Particle q{}; q.pos = {x + frand(-0.6f, 0.6f), 3.2f, -3.6f}; q.vel = {0, frand(0.8f, 1.6f), 0};
+            q.color = rgb(160, 255, 170); q.life = q.maxLife = 3.0f; q.size = 0.12f; q.endSize = 0.05f; q.blend = P_ADD; r.emit(q);
+        }
+    } else if (g.level == 0) {
         if (GetRandomValue(0, 100) < 30) {
             Particle q{}; q.pos = {cx + frand(-16, 16), frand(1, 14), frand(-6, 3)}; q.vel = {frand(-0.2f, 0.2f), frand(0.05f, 0.3f), 0};
             q.color = rgb(255, 190, 120); q.life = q.maxLife = frand(2, 4); q.size = 0.05f; q.endSize = 0.05f; q.blend = P_ADD; r.emit(q);
@@ -442,7 +538,7 @@ static const Vector3 containerColors[] = {
 
 static void ladder(Renderer& r, int col, int r0, int r1, int level) {
     float x = col + 0.5f, y0 = 15.0f - r1, y1 = 16.0f - r0 + 0.6f;
-    Vector3 c = level == 0 ? rgb(230, 180, 40) : rgb(150, 155, 160);
+    Vector3 c = level == 0 ? rgb(230, 180, 40) : (level == 5 ? rgb(120, 86, 56) : (level == 3 ? rgb(60, 60, 66) : rgb(150, 155, 160)));
     float hgt = y1 - y0;
     r.box({x - 0.36f, y0 + hgt / 2, 0.45f}, {0.08f, hgt, 0.08f}, c, M_METAL);
     r.box({x + 0.36f, y0 + hgt / 2, 0.45f}, {0.08f, hgt, 0.08f}, c, M_METAL);
@@ -457,6 +553,104 @@ static void girder(Renderer& r, float x0, float x1, float yTop, Vector3 c, float
     r.box({j.x, yTop - 0.91f, 0}, {len, 0.18f, 1.6f}, c, M_STEEL);
 }
 
+
+static Vector3 neonColor(int k) {
+    const Vector3 c[] = {{1.0f, 0.2f, 0.75f}, {0.2f, 0.9f, 1.0f}, {1.0f, 0.8f, 0.2f}, {0.6f, 0.3f, 1.0f}};
+    return c[(k % 4 + 4) % 4];
+}
+
+static void railing(Renderer& r, float x0, float x1, float yTop, float z, Vector3 c) {
+    float len = x1 - x0;
+    r.box({(x0 + x1) / 2, yTop + 0.95f, z}, {len, 0.06f, 0.06f}, c, M_METAL);
+    for (float px = x0 + 0.1f; px <= x1; px += 1.0f) r.box({px, yTop + 0.48f, z}, {0.06f, 0.95f, 0.06f}, c, M_METAL);
+}
+
+// Static tile runs for stages 4-7 ('#', 'M', 'I', 'K').
+static void drawRunNew(Renderer& r, const Game& g, char t, int s, int e, int row, float time) {
+    float x0 = float(s), x1 = float(e + 1), yTop = 16.0f - row, len = x1 - x0, cx = (x0 + x1) / 2;
+    bool ground = row >= 14;
+    if (g.level == 3) { // Neon District
+        Vector3 neon = neonColor(int(hf(s / 24, 3) * 4) + s / 24);
+        if (t == '#') {
+            if (ground && row == 14) {
+                r.box({cx, yTop - 0.5f, -0.4f}, {len, 1.0f, 5.0f}, rgb(56, 54, 64), M_CONCRETE);
+                r.box({cx, yTop + 0.06f, 2.06f}, {len, 0.12f, 0.12f}, rgb(70, 70, 78), M_METAL);
+                r.box({cx, yTop - 0.2f, 2.12f}, {len, 0.05f, 0.03f}, neon, M_EMISSIVE, 3.0f, 0, false);
+            } else if (ground) {
+                // The building below the roof drops away to a street far beneath.
+                r.box({cx, yTop - 7.0f, -0.4f}, {len, 13.0f, 5.0f}, rgb(40, 38, 50), M_WINDOWS);
+            } else if (len <= 1.01f && row == 13) {
+                r.box({cx, yTop - 0.45f, -0.3f}, {0.9f, 0.9f, 1.3f}, rgb(120, 124, 132), M_METAL);
+                r.shape(MESH_CYLINDER, MatrixIdentity(), {cx, yTop - 0.45f, 0.36f}, {0.6f, 0.04f, 0.6f}, {90, 0, 0}, rgb(40, 40, 44), M_METAL);
+            } else {
+                // Water tower deck
+                r.box({cx, yTop - 0.15f, 0}, {len, 0.3f, 2.2f}, rgb(90, 80, 72), M_WOOD);
+                r.shape(MESH_CYLINDER, MatrixIdentity(), {cx + 0.3f, yTop + 1.4f, -1.5f}, {2.4f, 2.4f, 2.4f}, Z3, rgb(110, 84, 60), M_WOOD);
+                r.shape(MESH_CONE, MatrixIdentity(), {cx + 0.3f, yTop + 3.0f, -1.5f}, {2.6f, 0.9f, 2.6f}, Z3, rgb(80, 64, 52), M_WOOD);
+                for (float lx : {x0 + 0.3f, x1 - 0.3f}) r.box({lx, yTop - 2.0f, -0.9f}, {0.12f, 3.6f, 0.12f}, rgb(70, 70, 76), M_METAL);
+            }
+        } else if (t == 'M') {
+            r.box({cx, yTop - 0.07f, 0}, {len, 0.12f, 2.0f}, rgb(110, 116, 124), M_GRATE);
+            r.box({cx, yTop + 0.95f, -1.1f}, {len, 1.7f, 0.12f}, rgb(30, 30, 36), M_METAL);
+            r.box({cx, yTop + 0.95f, -1.02f}, {len - 0.2f, 1.45f, 0.04f}, neon, M_EMISSIVE, 2.2f + 0.6f * sinf(time * 3 + s), 0, false);
+            r.light({cx, yTop + 1.2f, 0.2f}, 7, neon, 1.4f);
+        }
+    } else if (g.level == 4) { // Frozen Dam
+        if (t == 'I') {
+            float depth = ground ? 4.0f : 2.2f, z = ground ? -0.4f : 0.0f;
+            r.box({cx, yTop - 0.5f, z}, {len, 1.0f, depth}, rgb(170, 210, 235), M_ICE);
+            if (!ground)
+                for (int k = s; k <= e; k++)
+                    r.shape(MESH_CONE, MatrixIdentity(), {k + 0.5f, yTop - 1.25f, 0.7f}, {0.18f, 0.5f + hf(k, row) * 0.4f, 0.18f}, {180, 0, 0}, rgb(190, 225, 245), M_ICE);
+        } else if (t == '#') {
+            float depth = ground ? 4.0f : 2.4f, z = ground ? -0.4f : 0.0f;
+            r.box({cx, yTop - 0.5f, z}, {len, 1.0f, depth}, row == 15 ? rgb(110, 112, 118) : rgb(150, 152, 158), M_CONCRETE);
+            if (row == 14 || !ground) r.box({cx, yTop + 0.04f, z}, {len + 0.02f, 0.08f, depth}, rgb(240, 244, 250), M_PAINT);
+        } else if (t == 'M') {
+            Vector3 steel = rgb(120, 128, 140);
+            r.box({cx, yTop - 0.07f, 0}, {len, 0.12f, 2.1f}, steel, M_GRATE);
+            railing(r, x0, x1, yTop, -1.0f, rgb(200, 60, 40));
+            for (float ex : {x0 + 0.25f, x1 - 0.25f}) {
+                float h = yTop - 0.15f - 2;
+                r.box({ex, 2 + h / 2, -0.8f}, {0.14f, h, 0.14f}, steel, M_METAL);
+            }
+        }
+    } else if (g.level == 5) { // Volcanic Mine
+        if (t == '#') {
+            Vector3 rock = rgb(72, 60, 54);
+            if (ground) r.box({cx, yTop - 0.5f, -0.4f}, {len, 1.0f, 4.0f}, row == 14 ? rock : mul(rock, 0.75f), M_BASALT);
+            else {
+                r.box({cx, yTop - 0.5f, 0}, {len, 1.0f, 2.4f}, rock, M_BASALT);
+                if (len > 1.5f)
+                    for (float px = x0 + 0.4f; px < x1; px += 3.0f) {
+                        float h = yTop - 1 - 2;
+                        r.box({px, 2 + h / 2, -1.0f}, {0.24f, h, 0.24f}, rgb(100, 72, 46), M_WOOD);
+                    }
+                else r.box({cx, yTop - 0.5f, 0}, {1.0f, 1.0f, 2.0f}, rock, M_BASALT);
+            }
+        }
+    } else if (g.level == 6) { // Syndicate Lab
+        if (t == '#') {
+            float depth = ground ? 4.2f : 2.4f, z = ground ? -0.5f : 0.0f;
+            r.box({cx, yTop - 0.5f, z}, {len, 1.0f, depth}, row == 15 ? rgb(40, 44, 50) : rgb(64, 70, 78), M_STEEL);
+            if (row == 14) r.box({cx, yTop - 0.06f, 1.62f}, {len, 0.04f, 0.04f}, rgb(60, 255, 200), M_EMISSIVE, 2.5f, 0, false);
+        } else if (t == 'K') {
+            int dir = conveyorDir(g, s);
+            r.box({cx, yTop - 0.42f, -0.2f}, {len, 0.84f, 2.6f}, rgb(60, 60, 64), M_CONVEYOR, float(dir));
+            for (float ex : {x0 + 0.1f, x1 - 0.1f})
+                r.shape(MESH_CYLINDER, MatrixIdentity(), {ex, yTop - 0.42f, -0.2f}, {0.8f, 2.7f, 0.8f}, {90, 0, 0}, rgb(140, 140, 150), M_METAL);
+            r.box({cx, yTop + 0.08f, 1.15f}, {len, 0.16f, 0.1f}, rgb(230, 180, 40), M_HAZARD);
+            r.box({cx, yTop - 1.5f, -0.2f}, {len, 1.3f, 2.4f}, rgb(46, 48, 54), M_STEEL);
+            // Arrow lights showing the belt direction
+            for (float ax = x0 + 0.5f; ax < x1; ax += 1.0f)
+                r.box({ax + dir * 0.1f * sinf(time * 6), yTop - 0.2f, 1.12f}, {0.25f, 0.06f, 0.02f}, rgb(255, 150, 40), M_EMISSIVE, 2.5f, 0, false);
+        } else if (t == 'M') {
+            r.box({cx, yTop - 0.07f, 0}, {len, 0.12f, 2.1f}, rgb(110, 118, 126), M_GRATE);
+            railing(r, x0, x1, yTop, -1.0f, rgb(230, 180, 40));
+        }
+    }
+}
+
 static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
     int c0 = std::max(0, int(camX - 20)), c1 = std::min(g.screens * 24 - 1, int(camX + 20));
     const int worldCols = g.screens * 24;
@@ -466,14 +660,16 @@ static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
         while (c <= c1) {
             char t = g.tiles[row][c];
             int e = c;
-            if (t == '#' || t == 'C' || t == 'M') {
+            if (t == '#' || t == 'C' || t == 'M' || t == 'I' || t == 'K') {
                 while (e + 1 <= c1 + 6 && e + 1 < worldCols && g.tiles[row][e + 1] == t) e++;
                 // extend left so runs cut by the view don't change shape
                 int s = c;
                 while (s - 1 >= 0 && g.tiles[row][s - 1] == t) s--;
                 float x0 = float(s), x1 = float(e + 1), yTop = 16.0f - row, len = x1 - x0, cx = (x0 + x1) / 2;
                 bool ground = row >= 14;
-                if (g.level == 0) {
+                if (g.level >= 3) {
+                    drawRunNew(r, g, t, s, e, row, time);
+                } else if (g.level == 0) {
                     if (ground) {
                         Vector3 col = row == 14 ? rgb(128, 124, 116) : rgb(92, 88, 84);
                         r.box({cx, yTop - 0.5f, -0.3f}, {len, 1.0f, 6.0f}, col, M_CONCRETE);
@@ -557,6 +753,12 @@ static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
                 float timer = g.crumble[row][c];
                 float sh = timer > 0 ? sinf(time * 70 + c) * 0.05f * (timer / CRUMBLE_DELAY) : 0;
                 float glow = timer > 0 ? (timer / CRUMBLE_DELAY) * 2.0f : 0.15f + 0.1f * sinf(time * 3 + c);
+                if (g.level == 5) {
+                    // Crumbling basalt bridge over the lava
+                    r.box({c + 0.5f + sh, yTop - 0.3f, 0}, {0.96f, 0.6f, 2.0f}, rgb(60, 50, 46), M_BASALT);
+                    r.box({c + 0.5f + sh, yTop - 0.75f, 0}, {0.6f, 0.4f, 1.4f}, rgb(50, 42, 40), M_BASALT);
+                    r.box({c + 0.5f + sh, yTop - 0.3f, 1.01f}, {0.7f, 0.04f, 0.02f}, rgb(255, 110, 30), M_EMISSIVE, 1.5f + glow * 3, 0, false);
+                } else
                 girder(r, float(c) + 0.02f, float(c) + 0.98f, yTop, rgb(140, 92, 70), sh, glow);
                 r.box({c + 0.5f + sh, yTop - 0.5f, 0.13f}, {0.6f, 0.05f, 0.02f}, rgb(255, 120, 40), M_EMISSIVE, 1.5f + glow * 2);
             } else if (t == 'b') {
@@ -578,6 +780,27 @@ static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
                 }
             }
         }
+    if (g.level == 5)
+        for (int c = c0; c <= c1; c++)
+            if (g.tiles[15][c] == 'H' && (c % 2 == 0)) r.light({c + 0.5f, 1.4f, 0.6f}, 4.5f, rgb(255, 110, 30), 1.6f);
+    // Laser grids: an emitter under the catwalk, a receiver on the floor, beams between.
+    for (int c = c0; c <= c1; c++)
+        for (int row = 0; row < ROWS; row++)
+            if (g.tiles[row][c] == 'Z' && (row == 0 || g.tiles[row - 1][c] != 'Z')) {
+                int e = row;
+                while (e + 1 < ROWS && g.tiles[e + 1][c] == 'Z') e++;
+                float top = 16.0f - row, bottom = 15.0f - e, h = top - bottom, x = c + 0.5f;
+                r.box({x, top - 0.12f, 0}, {0.6f, 0.24f, 2.0f}, rgb(50, 54, 60), M_METAL);
+                r.box({x, bottom + 0.08f, 0}, {0.6f, 0.16f, 2.0f}, rgb(50, 54, 60), M_METAL);
+                bool on = laserOn(g, c);
+                float cycle = std::fmod(g.elapsed + c * 0.21f, 3.2f);
+                bool warn = !on && cycle > 2.8f && int(time * 16) % 2 == 0;
+                for (int k = -2; k <= 2; k++) {
+                    float strength = on ? 7.0f : (warn ? 1.5f : 0.15f);
+                    r.box({x, bottom + h / 2, k * 0.4f}, {0.05f, h - 0.3f, 0.05f}, rgb(255, 40, 40), M_EMISSIVE, strength, 0, false);
+                }
+                if (on) r.light({x, bottom + h / 2, 0.8f}, 5, rgb(255, 40, 40), 2.0f);
+            }
     // Ladders: group vertical runs
     for (int c = c0; c <= c1; c++)
         for (int row = 0; row < ROWS; row++)
@@ -591,6 +814,21 @@ static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
     for (int i = s0; i <= s1; i++) {
         float x = i * 6.0f + 3;
         if (x < 0 || x > worldCols) continue;
+        if (g.level == 4 && i % 3 == 0) {
+            // Dam lamp posts
+            r.box({x, 2 + 2.0f, -1.9f}, {0.14f, 4.0f, 0.14f}, rgb(60, 64, 70), M_METAL);
+            r.box({x + 0.3f, 6.0f, -1.9f}, {0.5f, 0.16f, 0.3f}, rgb(255, 230, 190), M_EMISSIVE, 4.0f, 0, false);
+            r.light({x + 0.3f, 5.6f, -1.4f}, 8, rgb(255, 220, 170), 1.2f);
+        } else if (g.level == 5 && i % 2 == 0) {
+            // Hanging miner's lanterns
+            r.box({x, 9.0f, -1.6f}, {0.03f, 2.0f, 0.03f}, rgb(40, 40, 40), M_METAL);
+            r.box({x, 7.9f, -1.6f}, {0.28f, 0.36f, 0.28f}, rgb(255, 190, 90), M_EMISSIVE, 4.0f, 0, false);
+            r.light({x, 7.6f, -1.0f}, 7, rgb(255, 170, 80), 1.2f);
+        } else if (g.level == 6 && i % 2 == 0) {
+            r.light({x, 14.0f, 0.5f}, 10, rgb(180, 255, 240), 0.9f);
+        } else if (g.level == 3 && i % 2 == 1) {
+            r.light({x, 5.0f, 1.5f}, 8, neonColor(i), 0.9f);
+        }
         if (g.level == 1 && i % 2 == 0) {
             // Dock lamp posts
             r.box({x, 2 + 2.2f, -1.9f}, {0.14f, 4.4f, 0.14f}, rgb(60, 64, 70), M_METAL);
@@ -660,7 +898,125 @@ static void drawLevel(Renderer& r, const Game& g, float time, float camX) {
 // ---------------------------------------------------------------------------
 // Backdrops (parallax 3D scenery)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Backdrops for stages 4-7
+// ---------------------------------------------------------------------------
+static void drawBackdropNew(Renderer& r, const Game& g, float time, float camX) {
+    if (g.level == 3) {
+        // Street far below the rooftops
+        r.box({camX, -14.5f, -40}, {320, 1.0f, 140}, rgb(20, 18, 26), M_CONCRETE, 0, 0, false);
+        for (int i = int((camX - 60) / 10); i <= int((camX + 60) / 10); i++)
+            r.shape(MESH_SPHERE, MatrixIdentity(), {i * 10.0f, -13.6f, 4.0f}, {0.4f, 0.4f, 0.4f}, Z3, rgb(255, 200, 120), M_EMISSIVE, 6);
+        // Near tower canyon
+        for (int i = int((camX - 50) / 9); i <= int((camX + 50) / 9); i++) {
+            float x = i * 9.0f + hf(i, 1) * 3, z = -26 - hf(i, 2) * 14, h = 18 + hf(i, 3) * 26, w = 6 + hf(i, 4) * 3;
+            r.box({x, h / 2 - 14, z}, {w, h, 7}, rgb(24, 20, 34), M_WINDOWS, 0, 0, false);
+            Vector3 nc = neonColor(i);
+            // Vertical neon sign and a rooftop beacon
+            r.box({x + w / 2 + 0.3f, 2 + hf(i, 5) * 10, z + 2.5f}, {0.5f, 5 + hf(i, 6) * 4, 0.3f}, nc, M_EMISSIVE, 3.5f, 0, false);
+            if (hf(i, 7) < 0.5f) r.box({x, h - 14 + 1.2f, z + 3.6f}, {w * 0.8f, 2.4f, 0.2f}, neonColor(i + 1), M_EMISSIVE, 1.8f + sinf(time * 2 + i) * 0.8f, 0, false);
+            r.shape(MESH_SPHERE, MatrixIdentity(), {x, h - 14 + 0.5f, z}, {0.5f, 0.5f, 0.5f}, Z3, rgb(255, 40, 40), M_EMISSIVE, fmodf(time + i * 0.3f, 1.5f) < 0.2f ? 9 : 1);
+        }
+        // Far skyline
+        for (int i = int((camX - 120) / 8); i <= int((camX + 120) / 8); i++) {
+            float x = i * 8.0f + hf(i, 11) * 4, z = -70 - hf(i, 12) * 40, h = 30 + hf(i, 13) * 60;
+            r.box({x, h / 2 - 14, z}, {6 + hf(i, 14) * 5, h, 8}, rgb(30, 26, 44), M_WINDOWS, 0, 0, false);
+        }
+        // Flying cars crossing the canyon
+        for (int k = 0; k < 6; k++) {
+            float lane = fmodf(time * (6 + k * 2) + k * 37, 140.0f) - 70;
+            float dir = k % 2 ? 1.0f : -1.0f;
+            Vector3 p = {camX + lane * dir, 8 + k * 2.2f, -10.0f - k * 4};
+            r.box(p, {1.6f, 0.4f, 0.8f}, rgb(40, 40, 50), M_METAL, 0, 0, false);
+            r.box(Vector3Add(p, {-0.85f * dir, 0, 0}), {0.08f, 0.2f, 0.6f}, rgb(255, 50, 60), M_EMISSIVE, 6, 0, false);
+            r.box(Vector3Add(p, {0.85f * dir, 0, 0}), {0.08f, 0.2f, 0.6f}, rgb(220, 240, 255), M_EMISSIVE, 6, 0, false);
+        }
+    } else if (g.level == 4) {
+        r.water({camX, 0.4f, -30}, {320, 140}, rgb(60, 100, 130));
+        // The dam wall with frozen spillways
+        r.box({camX, 12, -26}, {320, 30, 6}, rgb(150, 152, 158), M_CONCRETE, 0, 0, false);
+        r.box({camX, 27.3f, -26}, {320, 0.6f, 6.2f}, rgb(240, 244, 250), M_PAINT, 0, 0, false);
+        for (int i = int((camX - 60) / 14); i <= int((camX + 60) / 14); i++) {
+            float x = i * 14.0f + 4;
+            r.box({x, 13, -22.8f}, {3.0f, 26, 0.6f}, rgb(180, 215, 235), M_ICE, 0, 0, false);
+            r.box({x - 2.2f, 13, -22.6f}, {0.8f, 28, 1.4f}, rgb(130, 132, 140), M_CONCRETE, 0, 0, false);
+        }
+        // Snowy pines between the play area and the dam
+        for (int i = int((camX - 30) / 4); i <= int((camX + 30) / 4); i++) {
+            float x = i * 4.0f + hf(i, 1) * 2, z = -6 - hf(i, 2) * 10, h = 4 + hf(i, 3) * 4;
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {x, h * 0.15f, z}, {0.35f, h * 0.3f, 0.35f}, Z3, rgb(80, 60, 44), M_WOOD);
+            for (int k = 0; k < 3; k++) {
+                float sz = (1.6f - k * 0.4f) * h * 0.3f;
+                r.shape(MESH_CONE, MatrixIdentity(), {x, h * (0.3f + k * 0.22f), z}, {sz * 2, h * 0.32f, sz * 2}, Z3, rgb(30, 62, 44), M_LEAVES);
+                r.shape(MESH_CONE, MatrixIdentity(), {x, h * (0.3f + k * 0.22f) + h * 0.1f, z}, {sz * 1.1f, h * 0.14f, sz * 1.1f}, Z3, rgb(236, 242, 250), M_PAINT);
+            }
+        }
+        // Snowy mountains
+        for (int i = int((camX - 200) / 36); i <= int((camX + 200) / 36); i++)
+            r.boxM(trs({i * 36.0f + hf(i, 1) * 12, -6, -120 - hf(i, 2) * 40}, {0, hf(i, 6) * 25, 45}, {1, 1, 1}), Z3, {38 + hf(i, 3) * 30, 38 + hf(i, 3) * 30, 30}, Z3, rgb(110, 112, 124), M_SNOWROCK);
+    } else if (g.level == 5) {
+        r.water({camX, 0.55f, -30}, {320, 140}, rgb(255, 120, 30), M_LAVA);
+        // Cave walls and ceiling
+        for (int i = int((camX - 40) / 6); i <= int((camX + 40) / 6); i++) {
+            float x = i * 6.0f + hf(i, 1) * 2;
+            r.boxM(trs({x, 8, -9 - hf(i, 2) * 4}, {hf(i, 3) * 20 - 10, hf(i, 4) * 40, hf(i, 5) * 10 - 5}, {1, 1, 1}), Z3, {7, 22, 5}, Z3, rgb(56, 46, 42), M_BASALT);
+            r.boxM(trs({x, 19 + hf(i, 6) * 2, -2}, {hf(i, 7) * 30, 0, hf(i, 8) * 20 - 10}, {1, 1, 1}), Z3, {7, 4, 14}, Z3, rgb(48, 40, 36), M_BASALT);
+            r.shape(MESH_CONE, MatrixIdentity(), {x + 1.5f, 16.0f, -3 - hf(i, 9) * 4}, {0.8f, 3 + hf(i, 10) * 3, 0.8f}, {180, 0, 0}, rgb(60, 50, 46), M_BASALT);
+            // Gel crystals in the walls
+            if (hf(i, 11) < 0.5f) {
+                for (int k = 0; k < 3; k++)
+                    r.shape(MESH_GEM, MatrixIdentity(), {x - 1 + k * 0.6f, 4 + hf(i, k) * 6, -6.5f}, {0.5f, 1.2f, 0.5f}, {0, 0, -20.0f + k * 20}, rgb(120, 255, 90), M_EMISSIVE, 2.2f);
+                r.light({x - 0.4f, 6, -5.5f}, 6, rgb(120, 255, 90), 1.0f);
+            }
+            // Lava falls
+            if (hf(i, 12) < 0.18f) {
+                r.box({x, 9, -7.0f}, {1.6f, 18, 0.5f}, rgb(255, 120, 30), M_EMISSIVE, 3.0f + sinf(time * 3 + i) * 0.5f, 0, false);
+                r.light({x, 3, -5.5f}, 10, rgb(255, 120, 40), 2.0f);
+            }
+        }
+        // Mine rails and an abandoned cart along the back wall
+        r.box({camX, 2.05f, -2.0f}, {80, 0.06f, 0.08f}, rgb(120, 110, 100), M_METAL);
+        r.box({camX, 2.05f, -2.6f}, {80, 0.06f, 0.08f}, rgb(120, 110, 100), M_METAL);
+        for (int i = int((camX - 40) / 26); i <= int((camX + 40) / 26); i++) {
+            float x = i * 26.0f + 6;
+            if (x < 0 || x > g.screens * 24) continue;
+            r.box({x, 2.6f, -2.3f}, {1.6f, 0.9f, 1.1f}, rgb(90, 70, 56), M_METAL);
+            r.box({x, 3.1f, -2.3f}, {1.4f, 0.3f, 0.9f}, rgb(255, 200, 120), M_EMISSIVE, 0.4f);
+        }
+    } else {
+        // Syndicate lab: wall panels, gel tanks, pipes and ceiling
+        r.box({camX, 9, -6.5f}, {320, 22, 1}, rgb(36, 40, 46), M_STEEL, 0, 0, false);
+        r.box({camX, 17.5f, -1}, {320, 1, 14}, rgb(30, 34, 40), M_STEEL, 0, 0, false);
+        for (int i = int((camX - 30) / 4); i <= int((camX + 30) / 4); i++) {
+            float x = i * 4.0f;
+            r.box({x, 9, -5.9f}, {0.12f, 22, 0.2f}, rgb(60, 66, 74), M_METAL, 0, 0, false);
+            r.box({x + 2, 15.5f, -5.95f}, {3.2f, 0.06f, 0.05f}, rgb(60, 255, 200), M_EMISSIVE, 2.0f, 0, false);
+            r.box({x + 2, 17.0f, 0}, {2.6f, 0.1f, 1.0f}, rgb(220, 255, 250), M_EMISSIVE, 2.5f, 0, false);
+        }
+        for (int i = int((camX - 40) / 8); i <= int((camX + 40) / 8); i++) {
+            float x = i * 8.0f + 3;
+            // Glass tank of glowing gel with something floating inside
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {x, 2.4f, -3.6f}, {2.2f, 0.8f, 2.2f}, Z3, rgb(60, 64, 72), M_METAL);
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {x, 5.4f, -3.6f}, {1.9f, 5.2f, 1.9f}, Z3, rgb(60, 255, 120), M_EMISSIVE, 1.4f + 0.3f * sinf(time * 2 + i), 0);
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {x, 8.3f, -3.6f}, {2.2f, 0.6f, 2.2f}, Z3, rgb(60, 64, 72), M_METAL);
+            r.shape(MESH_SPHERE, MatrixIdentity(), {x, 5.4f + sinf(time + i) * 0.3f, -3.6f}, {0.8f, 1.3f, 0.6f}, {0, time * 20, 0}, rgb(30, 50, 40), M_SKIN);
+            r.light({x, 5.4f, -2.0f}, 7, rgb(60, 255, 120), 1.1f);
+            r.box({x, 12.5f, -4.5f}, {8, 0.5f, 0.5f}, rgb(90, 96, 104), M_METAL, 0, 0, false);
+            r.box({x, 13.4f, -4.8f}, {8, 0.35f, 0.35f}, rgb(160, 60, 40), M_METAL, 0, 0, false);
+        }
+        // Boss arena markings
+        float arena = (g.screens - 1) * 24.0f + 12;
+        if (std::fabs(arena - camX) < 30) {
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {arena, 2.01f, -0.5f}, {9, 0.02f, 3.6f}, Z3, rgb(120, 20, 30), M_PAINT);
+            r.shape(MESH_CYLINDER, MatrixIdentity(), {arena, 2.02f, -0.5f}, {6, 0.02f, 2.4f}, Z3, rgb(255, 40, 60), M_EMISSIVE, 0.25f + 0.15f * sinf(time * 2));
+            for (int k = 0; k < 4; k++)
+                r.box({arena - 4.5f + k * 3, 9, -5.8f}, {0.2f, 4, 0.1f}, rgb(255, 40, 60), M_EMISSIVE, 0.4f, 0, false);
+        }
+    }
+}
 static void drawBackdrop(Renderer& r, const Game& g, float time, float camX) {
+    if (g.level >= 3) { drawBackdropNew(r, g, time, camX); return; }
     float worldW = g.screens * 24.0f;
     if (g.level == 0) {
         r.box({camX, -0.6f, -60}, {320, 1.2f, 116}, rgb(40, 38, 40), M_CONCRETE, 0, 0, false);
@@ -1238,6 +1594,61 @@ static void drawEnemy(Renderer& r, const Game& g, const Enemy& e, float time) {
         for (int k = 0; k < 5; k++)
             r.shape(MESH_CONE, pod, {0.28f, 0.2f, -0.14f + k * 0.07f}, {0.03f, 0.08f, 0.03f}, {0, 0, -30}, rgb(240, 240, 220), M_PAINT, 0, fl);
         r.light({x, y + 0.8f, 0.5f}, 3, rgb(190, 255, 70), 0.5f + pulse);
+        break;
+    }
+    case Boss: {
+        // The Gel Overlord: the syndicate's boss, fused with raw Gel. Armour plates over a glowing gel body.
+        int phase = bossPhaseOf(e);
+        Vector3 gel = phase == 1 ? rgb(110, 255, 90) : (phase == 2 ? rgb(255, 220, 60) : rgb(255, 70, 60));
+        Vector3 plate = rgb(46, 50, 58), dark = rgb(26, 28, 34);
+        float pulse = 0.5f + 0.5f * sinf(time * (2.0f + phase * 2.0f));
+        bool walk = std::fabs(e.vx) > 1 && e.grounded;
+        float s = walk ? sinf(time * 5 + e.x * 0.02f) : 0;
+        float crouch = !e.grounded ? -0.2f : 0.0f;
+        Matrix hips = joint(root, {0, 1.25f + crouch, 0}, {0, 0, -4});
+        for (int side = -1; side <= 1; side += 2) {
+            Matrix thigh = joint(hips, {0, 0, side * 0.42f}, {0, 0, s * 22 * side + (e.grounded ? 0 : 30)});
+            r.boxM(thigh, {0, -0.32f, 0}, {0.46f, 0.66f, 0.46f}, Z3, plate, M_METAL, 0, fl);
+            Matrix shin = joint(thigh, {0, -0.62f, 0}, {0, 0, -std::fabs(s) * 25 - (e.grounded ? 0 : 40)});
+            r.boxM(shin, {0, -0.3f, 0}, {0.4f, 0.62f, 0.42f}, Z3, dark, M_METAL, 0, fl);
+            r.boxM(shin, {0.12f, -0.62f, 0}, {0.7f, 0.16f, 0.52f}, Z3, plate, M_METAL, 0, fl);
+            r.boxM(shin, {0.21f, -0.28f, 0}, {0.02f, 0.3f, 0.12f}, Z3, gel, M_EMISSIVE, 3, fl);
+        }
+        // Gel torso bulging through armour
+        r.shape(MESH_SPHERE, hips, {0, 0.85f, 0}, {1.6f, 1.7f, 1.5f}, Z3, mul(gel, 0.5f), M_EMISSIVE, 0.9f + 0.5f * pulse, fl);
+        r.boxM(hips, {0.1f, 0.9f, 0}, {1.2f, 1.4f, 1.3f}, Z3, plate, M_METAL, 0, fl);
+        r.boxM(hips, {0.71f, 0.95f, 0}, {0.04f, 0.9f, 0.9f}, Z3, dark, M_METAL, 0, fl);
+        // Pulsing core
+        r.shape(MESH_SPHERE, hips, {0.74f, 1.05f, 0}, {0.36f, 0.36f, 0.36f}, Z3, gel, M_EMISSIVE, 4 + pulse * 6, fl);
+        for (int k = 0; k < 6; k++) {
+            float a = k * 60.0f + time * 40;
+            r.boxM(joint(hips, {0.74f, 1.05f, 0}, {a, 0, 0}), {0.02f, 0.34f, 0}, {0.03f, 0.3f, 0.06f}, Z3, gel, M_EMISSIVE, 2.5f, fl);
+        }
+        // Shoulder plates and spines
+        for (int side = -1; side <= 1; side += 2) {
+            r.boxM(hips, {0, 1.62f, side * 0.78f}, {0.9f, 0.3f, 0.55f}, {side * -14.0f, 0, 0}, plate, M_METAL, 0, fl);
+            for (int k = 0; k < 3; k++)
+                r.shape(MESH_CONE, hips, {-0.25f + k * 0.25f, 1.86f, side * 0.85f}, {0.14f, 0.5f, 0.14f}, {side * -20.0f, 0, 0}, gel, M_EMISSIVE, 1.5f, fl);
+        }
+        // Head: crowned helm with three eyes
+        Matrix head = joint(hips, {0.15f, 1.85f, 0}, {0, 0, sinf(time * 1.5f) * 4});
+        r.boxM(head, {0, 0.22f, 0}, {0.55f, 0.5f, 0.55f}, Z3, dark, M_METAL, 0, fl);
+        r.boxM(head, {0.28f, 0.22f, 0}, {0.04f, 0.14f, 0.46f}, Z3, rgb(20, 20, 24), M_METAL, 0, fl);
+        for (int k = -1; k <= 1; k++)
+            r.shape(MESH_SPHERE, head, {0.3f, 0.24f + (k == 0 ? 0.06f : 0), k * 0.14f}, {0.09f, 0.09f, 0.09f}, Z3, gel, M_EMISSIVE, 7, fl);
+        for (int k = 0; k < 5; k++)
+            r.shape(MESH_CONE, head, {-0.05f, 0.56f, -0.2f + k * 0.1f}, {0.07f, 0.3f + (k == 2 ? 0.2f : 0), 0.07f}, Z3, rgb(200, 170, 60), M_METAL, 0, fl);
+        // Cannon arm (camera side) and gel claw arm
+        float aimSwing = phase == 1 ? 80 : (phase == 2 ? 60 + 20 * sinf(time * 3) : 120 + 30 * sinf(time * 5));
+        Matrix armA = joint(hips, {0.1f, 1.5f, 0.95f}, {0, 0, aimSwing});
+        r.boxM(armA, {0, -0.35f, 0}, {0.42f, 0.72f, 0.42f}, Z3, plate, M_METAL, 0, fl);
+        r.shape(MESH_CYLINDER, armA, {0, -0.95f, 0}, {0.5f, 0.7f, 0.5f}, Z3, dark, M_METAL, 0, fl);
+        r.shape(MESH_SPHERE, armA, {0, -1.32f, 0}, {0.3f, 0.12f, 0.3f}, Z3, gel, M_EMISSIVE, 3 + pulse * 5, fl);
+        Matrix armB = joint(hips, {0.1f, 1.5f, -0.95f}, {0, 0, 30 - s * 20});
+        r.shape(MESH_SPHERE, armB, {0, -0.4f, 0}, {0.55f, 0.9f, 0.55f}, Z3, mul(gel, 0.55f), M_EMISSIVE, 1.2f, fl);
+        for (int k = 0; k < 3; k++)
+            r.shape(MESH_CONE, armB, {0.08f, -0.95f, -0.15f + k * 0.15f}, {0.1f, 0.4f, 0.1f}, {0, 0, 160}, rgb(230, 230, 210), M_PAINT, 0, fl);
+        r.light({x + 0.8f, y + 2.4f, 1.2f}, 8, gel, 1.5f + pulse);
         break;
     }
     }
