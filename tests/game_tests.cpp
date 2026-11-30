@@ -2,6 +2,7 @@
 #include "../src/game.h"
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -12,9 +13,11 @@ static void run(Game& g, const Input& in, int frames, float dt = .016f) {
 
 static void testEnemyTotals() {
     Game g; newGame(g, 42);
-    const int expected[3][ENEMY_KINDS] = {
-        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0}, {0, 0, 0, 10, 4, 8, 0, 2, 4, 0}, {0, 5, 7, 10, 0, 8, 10, 2, 2, 5}};
-    for (int level = 0; level < 3; level++) {
+    const int expected[STAGE_COUNT][ENEMY_KINDS] = {
+        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0, 0}, {0, 0, 0, 10, 4, 8, 0, 2, 4, 0, 0}, {0, 5, 7, 10, 0, 8, 10, 2, 2, 5, 0},
+        {0, 5, 4, 4, 5, 0, 0, 2, 6, 0, 0}, {6, 5, 0, 4, 4, 0, 0, 3, 5, 0, 0}, {8, 0, 6, 0, 0, 0, 0, 4, 3, 4, 0},
+        {4, 0, 0, 0, 6, 0, 0, 3, 6, 0, 1}};
+    for (int level = 0; level < STAGE_COUNT; level++) {
         loadLevel(g, level); int counts[ENEMY_KINDS] = {};
         for (int i = 0; i < g.enemyCount; i++) counts[g.enemies[i].kind]++;
         for (int k = 0; k < ENEMY_KINDS; k++) CHECK(counts[k] == expected[level][k]);
@@ -86,8 +89,9 @@ static void testWhipHitsOncePerSwing() {
 }
 
 static void testSpawnPlacement() {
-    for (unsigned seed = 1; seed < 30; seed++) {
-        Game g; newGame(g, seed); loadLevel(g, 2);
+    for (unsigned seed = 1; seed < 30; seed++)
+      for (int level = 0; level < STAGE_COUNT; level++) {
+        Game g; newGame(g, seed); loadLevel(g, level);
         for (int i = 0; i < g.enemyCount; i++) {
             const Enemy& e = g.enemies[i];
             int c = int((e.x + enemyRect(e).w / 2) / TILE);
@@ -131,13 +135,20 @@ static void testNoFreeAirJump() {
 
 static void testFullLevelExit() {
     Game g; newGame(g, 77);
-    for (int level = 0; level < 3; level++) {
+    for (int level = 0; level < STAGE_COUNT - 1; level++) {
         loadLevel(g, level); g.mode = Playing;
         g.p.x = float(g.screens * SCREEN_W - 80); g.p.y = 480; g.p.hurt = 50;
         Input right; right.right = true;
         run(g, right, 60);
-        CHECK(g.mode == (level == 2 ? Victory : StageClear));
+        CHECK(g.mode == StageClear);
     }
+    // The final stage does not end at the edge while the boss lives.
+    loadLevel(g, STAGE_COUNT - 1); g.mode = Playing;
+    g.p.x = float(g.screens * SCREEN_W - 80); g.p.y = 480; g.p.hurt = 50;
+    Input right; right.right = true;
+    run(g, right, 60);
+    CHECK(g.mode == Playing);
+    CHECK(std::string(levelName(STAGE_COUNT - 1)) == "THE SYNDICATE LAB");
 }
 
 
@@ -167,7 +178,7 @@ static void testVariableEnemyHealth() {
     CHECK(!crawler.active);
     // Brutes soak far more than anything else.
     int hpMax = 0;
-    for (int k = 0; k < ENEMY_KINDS; k++) if (ENEMIES[k].hp > hpMax) hpMax = ENEMIES[k].hp;
+    for (int k = 0; k < Boss; k++) if (ENEMIES[k].hp > hpMax) hpMax = ENEMIES[k].hp;  // regular enemies
     CHECK(ENEMIES[Brute].hp == hpMax && ENEMIES[Warrior].hp > ENEMIES[Crawler].hp);
 }
 
@@ -287,6 +298,66 @@ static void testNewEnemies() {
     CHECK(br.charge > 0 && br.x < 400 - 20);
 }
 
+
+static void testStageHazards() {
+    // Ice: hero keeps sliding after letting go.
+    Game g; newGame(g, 12); loadLevel(g, 4); g.mode = Playing; clearEnemies(g);
+    g.p.x = 5 * TILE; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 5);
+    Input right; right.right = true;
+    run(g, right, 40);
+    float vRun = g.p.vx;
+    run(g, Input(), 3);
+    CHECK(vRun > 0 && g.p.vx > 0);  // still moving with no input
+    // Conveyor: standing still on a belt carries the hero.
+    newGame(g, 12); loadLevel(g, 6); g.mode = Playing; clearEnemies(g);
+    g.p.x = 5 * TILE; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 5);
+    float x0 = g.p.x; run(g, Input(), 20);
+    CHECK(g.p.x > x0 + 20);
+    // Laser grid hurts while it is on.
+    newGame(g, 12); loadLevel(g, 6); g.mode = Playing; clearEnemies(g);
+    int col = 16;
+    while (!laserOn(g, col)) run(g, Input(), 1);
+    g.p.x = col * TILE + 6; g.p.y = 506; g.p.hurt = 0; int hp = g.p.hp;
+    updateGame(g, Input(), .016f);
+    CHECK(g.p.hp < hp);
+    // Lava costs a life.
+    newGame(g, 12); loadLevel(g, 5); g.mode = Playing; clearEnemies(g);
+    int lives = g.p.lives;
+    g.tiles[14][24 + 10] = '.';   // break the bridge
+    g.p.x = (24 + 10) * TILE + 6; g.p.y = 15 * TILE; g.p.hurt = 50;
+    run(g, Input(), 20);
+    CHECK(g.p.lives == lives - 1 && g.lavaSerial > 0);
+}
+
+static void testBoss() {
+    Game g; newGame(g, 21); loadLevel(g, STAGE_COUNT - 1); g.mode = Playing;
+    CHECK(g.bossIndex >= 0 && g.enemies[g.bossIndex].kind == Boss);
+    Enemy& b = g.enemies[g.bossIndex];
+    CHECK(int(b.homeX / SCREEN_W) == g.screens - 1);
+    for (int i = 0; i < g.enemyCount; i++) if (i != g.bossIndex) { g.enemies[i].spawned = true; g.enemies[i].active = false; }
+    // Walk into the arena: the boss wakes and attacks.
+    g.p.x = float((g.screens - 1) * SCREEN_W + 120); g.p.y = 506; g.p.hurt = 1000;
+    run(g, Input(), 200);
+    CHECK(b.active && g.bossPhase == 1 && g.bossAttackSerial > 0);
+    // Damage moves it through its phases.
+    b.hp = ENEMIES[Boss].hp / 2; run(g, Input(), 2);
+    CHECK(g.bossPhase == 2);
+    b.hp = ENEMIES[Boss].hp / 4; run(g, Input(), 2);
+    CHECK(g.bossPhase == 3);
+    run(g, Input(), 500);
+    int drones = 0;
+    for (int i = 0; i < g.enemyCount; i++) drones += g.enemies[i].active && g.enemies[i].kind == Drone;
+    CHECK(drones > 0);
+    // Defeating it wins the game after a short pause.
+    int score = g.score;
+    hitEnemy(g, g.bossIndex, 99999);
+    CHECK(!b.active && g.bossDefeated > 0 && g.score >= score + ENEMIES[Boss].points);
+    run(g, Input(), 200);
+    CHECK(g.mode == Victory);
+}
+
 int main() {
     testEnemyTotals();
     testPersistenceAndScoring();
@@ -304,7 +375,9 @@ int main() {
     testMarcusWeapons();
     testSpecials();
     testNewEnemies();
+    testStageHazards();
+    testBoss();
     if (failures) { std::printf("%d of %d checks failed\n", failures, checks); return 1; }
-    std::printf("PASS %d checks: totals, persistence, scoring, pickups, lives, aiming, ladders, whip, spawns, crumble, jumps, exits, enemy health, heroes, specials, new enemies\n", checks);
+    std::printf("PASS %d checks: totals, persistence, scoring, pickups, lives, aiming, ladders, whip, spawns, crumble, jumps, exits, enemy health, heroes, specials, new enemies, 7 stages, hazards, boss\n", checks);
     return 0;
 }
