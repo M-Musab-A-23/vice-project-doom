@@ -23,8 +23,7 @@ struct FxState {
     float enemyX[MAX_ENEMIES] = {}, enemyY[MAX_ENEMIES] = {};
     char tiles[ROWS][COLS] = {};
     bool vineCut[MAX_VINES] = {};
-    bool bulletActive = false;
-    float bulletX = 0, bulletY = 0;
+    int impactSerial = 0, specialSerial = 0;
     float shake = 0, muzzle = 0, hitStop = 0, hurtPulse = 0;
     float runPhase = 0, lastPx = 0;
     bool grounded = true;
@@ -37,4 +36,7 @@ struct FxState {
 StageLook stageLook(int level);
 void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt);
 void drawScene(Renderer& r, const Game& g, FxState& fx, float time, float camX, bool showPlayer);
+// Character gallery: draw one hero or enemy standing at the origin, turned by `yaw` degrees.
+void drawHeroShowcase(Renderer& r, int hero, float time, float yaw, int pose);
+void drawEnemyShowcase(Renderer& r, int kind, float time, float yaw);
 Vector3 enemyCenter(const Enemy& e);
