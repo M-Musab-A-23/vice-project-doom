@@ -207,11 +207,17 @@ std::vector<float> synth(int sfx) {
 // Procedural music: drums, bass and arpeggio per stage.
 // ---------------------------------------------------------------------------
 struct Song { float bpm; int root; int chords[4][3]; int arpStyle; bool tribal; };
-const Song songs[4] = {
+const int SONG_COUNT = 9;
+const Song songs[SONG_COUNT] = {
     {118, 45, {{0, 3, 7}, {-4, 0, 3}, {3, 7, 10}, {-2, 2, 5}}, 0, false},   // A minor, construction
     {124, 50, {{0, 3, 7}, {-4, 0, 3}, {3, 7, 10}, {-2, 2, 5}}, 1, false},   // D minor, port
     {132, 52, {{0, 3, 7}, {-4, -1, 3}, {-2, 2, 5}, {-5, -1, 2}}, 2, true},  // E minor, jungle
+    {128, 49, {{0, 3, 7}, {-2, 2, 5}, {-4, 0, 3}, {-5, -1, 2}}, 0, false},  // C# minor, neon district
+    {104, 47, {{0, 3, 7}, {5, 8, 12}, {3, 7, 10}, {-2, 2, 5}}, 3, false},   // B minor, frozen dam
+    {112, 40, {{0, 3, 7}, {1, 5, 8}, {0, 3, 7}, {-2, 1, 5}}, 2, true},     // E minor (low), volcanic mine
+    {138, 46, {{0, 3, 6}, {-1, 3, 6}, {0, 3, 7}, {1, 4, 8}}, 1, false},    // tense, syndicate lab
     {86, 45, {{0, 3, 7}, {-4, 0, 3}, {3, 7, 10}, {-5, -1, 2}}, 3, false},   // title
+    {150, 45, {{0, 3, 6}, {1, 4, 7}, {0, 3, 6}, {-2, 1, 5}}, 0, false},    // boss
 };
 
 struct MusicState {
@@ -233,7 +239,7 @@ void musicCallback(void* buffer, unsigned int frames) {
             if (ms.fade <= 0) { ms.fade = 0; ms.track = want; ms.sample = 0; }
         } else if (ms.fade < 1) ms.fade = std::fmin(1.0f, ms.fade + 1.0f / (RATE * 0.8f));
         float v = 0;
-        if (ms.track >= 0 && ms.track < 4) {
+        if (ms.track >= 0 && ms.track < SONG_COUNT) {
             const Song& sg = songs[ms.track];
             double t = double(ms.sample) / RATE;
             double beat = t * sg.bpm / 60.0;
@@ -243,7 +249,7 @@ void musicCallback(void* buffer, unsigned int frames) {
             float st = float((sixteenth - std::floor(sixteenth)) * 60.0 / sg.bpm / 4.0); // seconds into step
             float bt = float((beat - std::floor(beat)) * 60.0 / sg.bpm);                 // seconds into beat
             const int* ch = sg.chords[bar];
-            if (ms.track == 3) {
+            if (ms.track == 7) {
                 // Title: soft pad and slow arpeggio
                 for (int k = 0; k < 3; k++) {
                     ms.padPh[k] += noteHz(float(sg.root + 12 + ch[k])) * 1.003f / RATE;

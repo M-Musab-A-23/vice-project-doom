@@ -12,7 +12,7 @@ public:
     void shutdown();
     void play(int sfx, float volume = 1.0f, float pitch = 1.0f);
     void update();
-    void setTrack(int track);       // 0..2 stages, 3 title, -1 silence
+    void setTrack(int track);       // 0..6 stages, 7 title, 8 boss, -1 silence
     void toggleMute();
     bool isMuted() const { return muted; }
 private:
