@@ -5,9 +5,13 @@
 // The 3D renderer maps these to world units (1 unit = 1 tile, Y up).
 const int SCREEN_W = 960, SCREEN_H = 640, TILE = 40;
 const int ROWS = 16, COLS = 144, MAX_ENEMIES = 64;
-const int MAX_BOLTS = 32, MAX_PICKUPS = 24, MAX_VINES = 12, MAX_BULLETS = 16;
+const int MAX_BOLTS = 48, MAX_PICKUPS = 24, MAX_VINES = 12, MAX_BULLETS = 16;
+const int STAGE_COUNT = 7;
 
-enum EnemyKind { Crawler, Jumper, Insect, Leopard, Shooter, Warrior, Fish, Brute, Drone, Spitter, ENEMY_KINDS };
+// Tiles: '#' solid, 'C' container, 'M' grate, 'B' crumbling girder ('b' fallen), 'V' leaf wall,
+// 'L' ladder, 'I' ice (slippery), 'H' lava (deadly), 'K' conveyor belt, 'Z' laser grid (pulses on/off).
+
+enum EnemyKind { Crawler, Jumper, Insect, Leopard, Shooter, Warrior, Fish, Brute, Drone, Spitter, Boss, ENEMY_KINDS };
 enum PickupKind { Health, Ammo, DamageBoost, SlowTime, DoubleJump };
 enum Mode { Title, Playing, Paused, StageClear, GameOver, Victory, Help, Story, HeroSelect, Characters };
 enum HeroId { Quinn, Kira, Marcus, HERO_COUNT };
@@ -93,6 +97,8 @@ struct Game {
     float impactX = 0, impactY = 0;
     unsigned seed = 1;
     float elapsed = 0, healthClock = 0, spawnClock = 0, explosion = 0, explosionX = 0, explosionY = 0, explosionRadius = 150;
+    int bossIndex = -1, bossPhase = 0, bossAttackSerial = 0, lavaSerial = 0;
+    float bossDefeated = 0;   // counts up after the boss falls, then the stage completes
     bool lastJump = false, lastAttack = false, lastGrab = false, lastSpecial = false;
 };
 
@@ -118,4 +124,7 @@ bool solidAt(const Game& g, int col, int row);
 bool isWaterColumn(const Game& g, int col);
 int currentScreen(const Game& g);
 int activeBullets(const Game& g);
+bool laserOn(const Game& g, int col);
+int conveyorDir(const Game& g, int col);
+int bossPhaseOf(const Enemy& e);
 const char* levelName(int level);
