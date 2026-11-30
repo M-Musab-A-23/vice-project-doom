@@ -12,11 +12,13 @@ static void run(Game& g, const Input& in, int frames, float dt = .016f) {
 
 static void testEnemyTotals() {
     Game g; newGame(g, 42);
-    const int expected[3][7] = {{4, 5, 6, 0, 0, 0, 0}, {0, 0, 0, 10, 4, 8, 0}, {0, 5, 7, 10, 0, 8, 10}};
+    const int expected[3][ENEMY_KINDS] = {
+        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0}, {0, 0, 0, 10, 4, 8, 0, 2, 4, 0}, {0, 5, 7, 10, 0, 8, 10, 2, 2, 5}};
     for (int level = 0; level < 3; level++) {
-        loadLevel(g, level); int counts[7] = {};
+        loadLevel(g, level); int counts[ENEMY_KINDS] = {};
         for (int i = 0; i < g.enemyCount; i++) counts[g.enemies[i].kind]++;
-        for (int k = 0; k < 7; k++) CHECK(counts[k] == expected[level][k]);
+        for (int k = 0; k < ENEMY_KINDS; k++) CHECK(counts[k] == expected[level][k]);
+        for (int i = 0; i < g.enemyCount; i++) CHECK(g.enemies[i].hp == ENEMIES[g.enemies[i].kind].hp);
         CHECK(g.p.ammo == 10 && g.p.grenades == 3);
     }
 }
@@ -45,7 +47,7 @@ static void testAimedShots() {
     Game g; newGame(g, 41); g.p.x = 100; g.p.y = 450; g.p.weapon = 2;
     Input aim; aim.attack = true; aim.aiming = true; aim.aimX = 400; aim.aimY = 380;
     updateGame(g, aim, .016f);
-    CHECK(g.bullet.active && g.bullet.vx > 0 && g.bullet.vy < 0 && g.p.ammo == 9);
+    CHECK(activeBullets(g) == 1 && g.bullets[0].vx > 0 && g.bullets[0].vy < 0 && g.p.ammo == 9);
     run(g, aim, 5); // a second shot cannot consume ammo while the first bullet flies
     CHECK(g.p.ammo == 9);
     newGame(g, 42); g.p.x = 100; g.p.y = 506; g.p.weapon = 2;
@@ -90,7 +92,7 @@ static void testSpawnPlacement() {
             const Enemy& e = g.enemies[i];
             int c = int((e.x + enemyRect(e).w / 2) / TILE);
             if (e.kind == Fish) CHECK(isWaterColumn(g, c));
-            else if (e.kind != Insect) CHECK(solidAt(g, c, 14));
+            else if (e.kind != Insect && e.kind != Drone) CHECK(solidAt(g, c, 14));
         }
     }
 }
@@ -138,6 +140,153 @@ static void testFullLevelExit() {
     }
 }
 
+
+static void clearEnemies(Game& g) {
+    for (int i = 0; i < g.enemyCount; i++) { g.enemies[i].spawned = true; g.enemies[i].active = false; }
+}
+static Enemy& placeEnemy(Game& g, int idx, int kind, float x) {
+    Enemy& e = g.enemies[idx];
+    e = Enemy(); e.kind = kind; e.hp = ENEMIES[kind].hp; e.active = e.spawned = true;
+    e.x = x; e.y = 560 - ENEMIES[kind].h; e.homeX = x; e.homeY = e.y;
+    return e;
+}
+
+static void testVariableEnemyHealth() {
+    // The laser whip (30) drops a hornet (20) in one strike but a crawler (40) needs two.
+    Game g; newGame(g, 11); clearEnemies(g);
+    Enemy& crawler = placeEnemy(g, 0, Crawler, 140);
+    Enemy& hornet = placeEnemy(g, 1, Insect, 150);
+    hornet.y = 520; hornet.homeY = 520;
+    g.p.x = 100; g.p.y = 506; g.p.weapon = 1; g.p.facing = 1; g.p.hurt = 50;
+    Input swing; swing.attack = true;
+    updateGame(g, swing, .016f);
+    CHECK(!hornet.active);
+    CHECK(crawler.active && crawler.hp == 10);
+    run(g, Input(), 25);
+    updateGame(g, swing, .016f);
+    CHECK(!crawler.active);
+    // Brutes soak far more than anything else.
+    int hpMax = 0;
+    for (int k = 0; k < ENEMY_KINDS; k++) if (ENEMIES[k].hp > hpMax) hpMax = ENEMIES[k].hp;
+    CHECK(ENEMIES[Brute].hp == hpMax && ENEMIES[Warrior].hp > ENEMIES[Crawler].hp);
+}
+
+static void testHeroStats() {
+    Game g;
+    newGame(g, 1, Kira);
+    CHECK(g.p.hero == Kira && g.p.hp == 80 && g.p.ammo == HEROES[Kira].gunAmmo && g.p.grenades == HEROES[Kira].bombCount);
+    loadLevel(g, 1);
+    CHECK(g.p.hero == Kira && g.p.ammo == HEROES[Kira].gunAmmo);
+    newGame(g, 1, Marcus);
+    CHECK(g.p.hp == 160);
+    g.p.hurt = 0; damagePlayer(g, 20);
+    CHECK(g.p.hp == 160 - 14); // 30% armour
+    // Speed differs: run right for half a second from the same spot.
+    float dist[HERO_COUNT];
+    for (int h = 0; h < HERO_COUNT; h++) {
+        newGame(g, 2, h); clearEnemies(g); g.p.x = 60; g.p.y = 506; g.p.hurt = 50;
+        Input right; right.right = true; run(g, right, 30);
+        dist[h] = g.p.x - 60;
+    }
+    CHECK(dist[Kira] > dist[Quinn] && dist[Quinn] > dist[Marcus]);
+}
+
+static void testKiraWeapons() {
+    Game g; newGame(g, 3, Kira); clearEnemies(g);
+    g.p.x = 100; g.p.y = 506; g.p.hurt = 50;
+    // Innate double jump without the pickup.
+    Input jump; jump.jump = true;
+    updateGame(g, jump, .016f); run(g, Input(), 6); updateGame(g, jump, .016f);
+    CHECK(g.p.jumps == 2);
+    // SMGs keep several bullets in the air.
+    newGame(g, 3, Kira); clearEnemies(g);
+    g.p.x = 100; g.p.y = 506; g.p.weapon = 2; g.p.hurt = 50;
+    Input fire; fire.attack = true; fire.aiming = true; fire.aimX = 900; fire.aimY = 530;
+    run(g, fire, 20);
+    CHECK(activeBullets(g) >= 2 && g.p.ammo < HEROES[Kira].gunAmmo - 2);
+    // Cryo grenade freezes what it doesn't kill.
+    newGame(g, 3, Kira); clearEnemies(g);
+    Enemy& w = placeEnemy(g, 0, Warrior, 300);
+    g.p.x = 100; g.p.y = 506; g.p.weapon = 3; g.p.hurt = 50;
+    Input lob; lob.attack = true; lob.aiming = true; lob.aimX = 310; lob.aimY = 420;
+    updateGame(g, lob, .016f);
+    lob.attack = false;
+    for (int i = 0; i < 120 && g.grenade.active; i++) updateGame(g, lob, .016f);
+    CHECK(w.active && w.frozen > 0 && w.hp == ENEMIES[Warrior].hp - HEROES[Kira].bombDamage);
+    float fx = w.x; run(g, Input(), 30);
+    CHECK(w.x == fx);
+}
+
+static void testMarcusWeapons() {
+    Game g; newGame(g, 4, Marcus); clearEnemies(g);
+    g.p.x = 100; g.p.y = 506; g.p.weapon = 2; g.p.hurt = 50;
+    Input fire; fire.attack = true; fire.aiming = true; fire.aimX = 600; fire.aimY = 528;
+    updateGame(g, fire, .016f);
+    CHECK(activeBullets(g) == 5 && g.p.ammo == HEROES[Marcus].gunAmmo - 1);
+    // Shotgun pellets die out at short range.
+    run(g, Input(), 40);
+    CHECK(activeBullets(g) == 0);
+    // Rockets explode on contact.
+    newGame(g, 4, Marcus); clearEnemies(g);
+    Enemy& b = placeEnemy(g, 0, Brute, 420);
+    g.p.x = 100; g.p.y = 506; g.p.weapon = 3; g.p.hurt = 50;
+    Input rocket; rocket.attack = true; rocket.aiming = true; rocket.aimX = 440; rocket.aimY = 528;
+    updateGame(g, rocket, .016f);
+    rocket.attack = false;
+    for (int i = 0; i < 60 && g.grenade.active; i++) updateGame(g, rocket, .016f);
+    CHECK(!g.grenade.active && b.hp == ENEMIES[Brute].hp - HEROES[Marcus].bombDamage);
+}
+
+static void testSpecials() {
+    Game g; Input q; q.special = true;
+    newGame(g, 5, Quinn); clearEnemies(g); g.p.x = 100; g.p.y = 506;
+    updateGame(g, q, .016f);
+    CHECK(g.p.slow > 3 && g.p.specialTimer > 14);
+    updateGame(g, Input(), .016f); updateGame(g, q, .016f);
+    CHECK(g.specialSerial == 1); // still on cooldown
+    newGame(g, 5, Kira); clearEnemies(g);
+    Enemy& e = placeEnemy(g, 0, Crawler, 200);
+    g.p.x = 100; g.p.y = 506; g.p.facing = 1; g.p.hurt = 0;
+    updateGame(g, q, .016f);
+    run(g, Input(), 14);
+    CHECK(g.p.x > 220 && e.hp == ENEMIES[Crawler].hp - 25 && g.p.hp == HEROES[Kira].maxHp);
+    newGame(g, 5, Marcus); clearEnemies(g);
+    Enemy& a = placeEnemy(g, 0, Leopard, 200);
+    Enemy& far = placeEnemy(g, 1, Leopard, 700);
+    g.p.x = 100; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 3);
+    updateGame(g, q, .016f);
+    CHECK(a.hp == ENEMIES[Leopard].hp - 40 && far.hp == ENEMIES[Leopard].hp);
+}
+
+static void testNewEnemies() {
+    // Drones fire aimed shots that travel toward the hero.
+    Game g; newGame(g, 6); clearEnemies(g);
+    Enemy& d = placeEnemy(g, 0, Drone, 400);
+    d.y = 300; d.homeY = 300; d.timer = 2.59f;
+    g.p.x = 100; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 3);
+    bool aimed = false;
+    for (auto& b : g.bolts) if (b.active && b.vy > 0 && b.vx < 0) aimed = true;
+    CHECK(aimed);
+    // Spitters lob arcing blobs.
+    newGame(g, 6); clearEnemies(g);
+    Enemy& sp = placeEnemy(g, 0, Spitter, 400);
+    sp.timer = 2.99f;
+    g.p.x = 100; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 3);
+    bool lobbed = false;
+    for (auto& b : g.bolts) if (b.active && b.gravity > 0 && b.vy < 0) lobbed = true;
+    CHECK(lobbed);
+    // Brutes charge when the hero is near.
+    newGame(g, 6); clearEnemies(g);
+    Enemy& br = placeEnemy(g, 0, Brute, 400);
+    br.timer = 3.6f;
+    g.p.x = 200; g.p.y = 506; g.p.hurt = 50;
+    run(g, Input(), 10);
+    CHECK(br.charge > 0 && br.x < 400 - 20);
+}
+
 int main() {
     testEnemyTotals();
     testPersistenceAndScoring();
@@ -149,7 +298,13 @@ int main() {
     testCrumbleRegrows();
     testNoFreeAirJump();
     testFullLevelExit();
+    testVariableEnemyHealth();
+    testHeroStats();
+    testKiraWeapons();
+    testMarcusWeapons();
+    testSpecials();
+    testNewEnemies();
     if (failures) { std::printf("%d of %d checks failed\n", failures, checks); return 1; }
-    std::printf("PASS %d checks: totals, persistence, scoring, pickups, lives, aiming, ladders, whip, spawns, crumble, jumps, exits\n", checks);
+    std::printf("PASS %d checks: totals, persistence, scoring, pickups, lives, aiming, ladders, whip, spawns, crumble, jumps, exits, enemy health, heroes, specials, new enemies\n", checks);
     return 0;
 }
