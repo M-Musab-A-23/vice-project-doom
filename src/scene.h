@@ -23,7 +23,7 @@ struct FxState {
     float enemyX[MAX_ENEMIES] = {}, enemyY[MAX_ENEMIES] = {};
     char tiles[ROWS][COLS] = {};
     bool vineCut[MAX_VINES] = {};
-    int impactSerial = 0, specialSerial = 0;
+    int impactSerial = 0, specialSerial = 0, lavaSerial = 0, bossSerial = 0, bossPhase = 1;
     float shake = 0, muzzle = 0, hitStop = 0, hurtPulse = 0;
     float runPhase = 0, lastPx = 0;
     bool grounded = true;
