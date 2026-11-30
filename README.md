@@ -1,12 +1,16 @@
 # VICE: Project Doom
 
-**A 3D action platformer for Windows. Pick one of three heroes and run, climb, slash and shoot your way through three hand-built stages to stop the Gel before it reaches the city.**
+**A 3D action platformer for Windows. Pick one of three heroes and run, climb, slash and shoot your way through seven hand-built stages, then face the Gel Overlord himself.**
 
 ![Title screen](docs/screenshots/title.jpg)
 
-| The Construction Site | Ricardo Port | Cliffs / Waterfalls / Jungle |
+| 1. The Construction Site | 2. Ricardo Port | 3. Cliffs / Waterfalls / Jungle |
 |---|---|---|
 | ![Stage 1](docs/screenshots/stage1.jpg) | ![Stage 2](docs/screenshots/stage2.jpg) | ![Stage 3](docs/screenshots/stage3.jpg) |
+| **4. The Neon District** | **5. The Frozen Dam** | **6. The Volcanic Mine** |
+| ![Stage 4](docs/screenshots/stage4.jpg) | ![Stage 5](docs/screenshots/stage5.jpg) | ![Stage 6](docs/screenshots/stage6.jpg) |
+| **7. The Syndicate Lab** | **Boss: The Gel Overlord** | |
+| ![Stage 7](docs/screenshots/stage7.jpg) | ![Boss fight](docs/screenshots/boss.jpg) | |
 
 ## Download and play
 
@@ -32,7 +36,9 @@ Nobody knows exactly where it came from. It started as a slick of glowing ooze l
 
 Quinn isn't the only one on the trail. **Kira Vale**, a rooftop runner from the Neon District, has been hunting the Gel couriers since her brother vanished in the first outbreak. **Marcus "Anvil" Brody**, a crane operator at Ricardo Port, watched the Gel being loaded under his own cranes, and someone tried to bury him for reporting it.
 
-Three heroes. One night to cut the supply line, from the half-built towers of downtown, through the container stacks of Ricardo Port, to the hidden heart of the jungle where it all began.
+Three heroes. One night to cut the supply line, from the half-built towers of downtown, through the container stacks of Ricardo Port and the waterfalls of the jungle, back across the rain-soaked rooftops of the Neon District, up to the frozen dam where the Gel is stored, down into the volcanic mine where it is refined, and finally into the Syndicate Lab beneath the mountain.
+
+Waiting at the bottom, beside the last tank, is **Silas Vane**: the man who smuggled the Gel into Vice and then made the mistake of bathing in it. The jungle tribes obey his voice. The Gel wears him like armour.
 
 The city doesn't know it needs saving. They're going anyway.
 
@@ -66,11 +72,20 @@ Choose your hero when you start a mission. Each one has their own weapons, stren
 
 **Stage 2: Ricardo Port.** The trail leads to the docks, where the Gel is being loaded onto ships at sunset. Leopards prowl the container stacks, armoured shooters guard the catwalks and tribal warriors brought in from the jungle stand watch. Use the high routes, watch for crossfire and keep moving east.
 
-**Stage 3: Cliffs, Waterfalls and the Jungle.** The source. Leap across stepping stones over churning pools where Gel-fed piranhas wait to strike, swing from jungle vines, and whip through the overgrowth. Everything you've fought so far guards this place. Reach the far side and end it.
+**Stage 3: Cliffs, Waterfalls and the Jungle.** The harvest grounds. Leap across stepping stones over churning pools where Gel-fed piranhas wait to strike, swing from jungle vines, and cut through the overgrowth.
+
+**Stage 4: The Neon District.** The couriers run the rooftops at night. Jump the gaps between buildings in the rain, climb the water towers, and watch the sky for Sentry Drones.
+
+**Stage 5: The Frozen Dam.** The syndicate stores the Gel in the reservoir ice. The ice is slippery (you'll slide when you start and stop), and the water between the sheets is deadly cold.
+
+**Stage 6: The Volcanic Mine.** Deep in the mountain, the Gel is refined with magma. Cross the lava on basalt bridges that crumble under your feet, or take the tunnel above. One touch of the lava costs a life.
+
+**Stage 7: The Syndicate Lab.** Conveyor belts push you around, and laser grids pulse on and off (they flash just before switching on). At the end of the lab waits the **Gel Overlord**, who has three phases: fans of plasma, then leaping shockwaves, then a rain of gel and drone reinforcements. Defeat him to save the city.
 
 ## How to play
 
-- **Reach the right edge of each stage** to clear it. The screen counter at the top shows how far you've come.
+- **Reach the right edge of each stage** to clear it. The screen counter at the top shows how far you've come. The final stage ends when the boss falls.
+- **Stages you reach are unlocked** and saved. On the hero select screen, press **W / S** to start from any unlocked stage. If you run out of lives, **Retry This Stage** puts you back at the start of the stage with 3 lives.
 - **You have 3 lives.** Falling into a pit or water costs a life. After a hit you flash briefly and can't be hurt again until it wears off.
 - **Enemies take different amounts of punishment.** Hornets drop in one hit, crawlers and leopards take two, warriors three, and a Gel Brute can take five or more. A health bar appears over anything you've wounded.
 - **Melee never runs out.** It hits everything in front of you, cuts down hanging vines and clears leafy walls (they grow back after a few seconds).
@@ -96,20 +111,21 @@ Choose your hero when you start a mission. Each one has their own weapons, stren
 
 | Enemy | HP | Where | What it does | Points |
 |---|---|---|---|---|
-| Spiked Crawler | 40 | Construction Site | Slow, armoured; can drop supplies | 50 |
-| Blue Jumper | 30 | Construction Site, Jungle | Bounces at you | 75 |
-| Gel Hornet | 20 | Construction Site, Jungle | Weaves through the air in waves | 75 |
-| Gel Leopard | 50 | Port, Jungle | Fast, pounces from range | 100 |
-| Gel Trooper | 60 | Port | Stands its ground and fires plasma | 100 |
+| Spiked Crawler | 40 | Construction Site, Dam, Mine, Lab | Slow, armoured; can drop supplies | 50 |
+| Blue Jumper | 30 | Construction Site, Jungle, Neon, Dam | Bounces at you | 75 |
+| Gel Hornet | 20 | Construction Site, Jungle, Neon, Mine | Weaves through the air in waves | 75 |
+| Gel Leopard | 50 | Port, Jungle, Neon, Dam | Fast, pounces from range | 100 |
+| Gel Trooper | 60 | Port, Neon, Dam, Lab | Stands its ground and fires plasma | 100 |
 | Bound Warrior | 90 | Port, Jungle | Closes in with a spear, hits hard | 125 |
 | Leaping Piranha | 40 | Jungle | Leaps from the water pits and spits plasma | 100 |
 | **Gel Brute** | 160 | Every stage | Slow, then charges; the toughest thing in Vice. Drops supplies | 200 |
 | **Sentry Drone** | 35 | Every stage | Hovers out of reach and fires aimed shots | 120 |
-| **Gel Spitter** | 60 | Jungle | Rooted plant that lobs arcing gel blobs | 110 |
+| **Gel Spitter** | 60 | Jungle, Volcanic Mine | Rooted plant that lobs arcing gel blobs | 110 |
+| **The Gel Overlord** (boss) | 1400 | Syndicate Lab | Three attack phases, calls in drones | 5000 |
 
 ### Scoring
 
-Defeat enemies for points. Clearing a stage awards **1000 / 1500 / 2000**. Clear Stage 1 in under 60, 45 or 30 seconds for a **500 / 1000 / 1200** speed bonus. Finish the whole game without losing a life for a **5000-point flawless bonus**.
+Defeat enemies for points. Clearing a stage awards 1000 points plus 500 for each stage after the first (1000, 1500, 2000 ... 4000). Clear Stage 1 in under 60, 45 or 30 seconds for a **500 / 1000 / 1200** speed bonus. Defeating the Overlord is worth 5000, and finishing the whole game without losing a life adds a **5000-point flawless bonus**.
 
 ## Controls
 
@@ -123,6 +139,7 @@ Defeat enemies for points. Clearing a stage awards **1000 / 1500 / 2000**. Clear
 | Left mouse, F or J | Fire the selected weapon |
 | 1 / 2 / 3 or mouse wheel | Melee / gun / explosive |
 | Q or Left Shift | Hero special ability |
+| W / S on hero select | Choose a starting stage from those you've unlocked |
 | Esc or P | Pause |
 | F11 or Alt+Enter | Toggle fullscreen |
 | M | Mute |
@@ -175,7 +192,7 @@ On Linux, install the X11 and OpenGL development packages first (`libx11-dev lib
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`game_tests` checks enemy rosters and health, screen persistence, scoring, pickups, lives, aimed shots, ladders, melee hits, spawn placement, crumbling girders, jump rules, stage exits, every hero's weapons and special, and the new enemies' behaviour. `ViceProjectDoom --smoke` runs every stage headless.
+`game_tests` checks enemy rosters and health for all seven stages, ice, conveyors, lasers, lava, the boss's phases, screen persistence, scoring, pickups, lives, aimed shots, ladders, melee hits, spawn placement, crumbling girders, jump rules, stage exits, every hero's weapons and special, and the new enemies' behaviour. `ViceProjectDoom --smoke` runs every stage headless.
 
 ## Project layout
 
@@ -195,8 +212,8 @@ ctest --test-dir build -C Release --output-on-failure
 ## Publishing a release
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 GitHub Actions builds the Windows executable, runs the tests and attaches `ViceProjectDoom-Windows-x64.zip` to a new release.
