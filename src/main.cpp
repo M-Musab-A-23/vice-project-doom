@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#define GAME_VERSION "1.1.0"
+#define GAME_VERSION "1.2.0"
 
 namespace {
 
@@ -61,7 +61,9 @@ struct App {
     bool audioOk = false;
     float time = 0, camX = 14, camY = 8, shownScore = 0;
     float stageIntro = 0, modeTime = 0, hintTime = 0;
-    int menuIndex = 0, lastMode = -1, stageKills[3] = {}, stageTime[3] = {};
+    int menuIndex = 0, lastMode = -1, stageKills[STAGE_COUNT] = {}, stageTime[STAGE_COUNT] = {};
+    int unlocked = 1, startLevel = 0, stageStartScore = 0;
+    bool bossMusic = false;
     int selHero = Quinn, galleryTab = 0, galleryIndex = 0, galleryPose = 1;
     float showYaw = -65, dragX = -1;
     bool quit = false;
@@ -305,6 +307,18 @@ void drawHUD(App& a) {
     std::snprintf(buf, sizeof buf, "%02d:%02d", int(g.elapsed) / 60, int(g.elapsed) % 60);
     text(fontBody, buf, cx + cw - 64 * s, 46 * s, 18, {150, 175, 195, 255});
 
+    // Boss health bar
+    if (g.bossIndex >= 0 && g.enemies[g.bossIndex].active) {
+        const Enemy& b = g.enemies[g.bossIndex];
+        float bw = 560 * s, bx = W / 2 - bw / 2, by = 88 * s;
+        panel(bx - 12 * s, by - 6 * s, bw + 24 * s, 50 * s, {20, 6, 10, 220}, {255, 70, 90, 120});
+        textC(fontDisplay, "SILAS VANE  //  THE GEL OVERLORD", W / 2, by, 14, {255, 140, 150, 255}, 3);
+        float k = float(b.hp) / ENEMIES[Boss].hp;
+        DrawRectangleRounded({bx, by + 22 * s, bw, 12 * s}, 0.5f, 4, {50, 20, 26, 255});
+        Color bc = g.bossPhase == 1 ? Color{120, 255, 90, 255} : (g.bossPhase == 2 ? C_GOLD : C_RED);
+        DrawRectangleRounded({bx, by + 22 * s, bw * k, 12 * s}, 0.5f, 4, bc);
+        for (int t = 1; t <= 2; t++) DrawRectangle(int(bx + bw * t / 3.0f), int(by + 20 * s), int(2 * s), int(16 * s), {0, 0, 0, 200});
+    }
     // Score
     a.shownScore += (g.score - a.shownScore) * std::fmin(1.0f, GetFrameTime() * 8);
     if (std::fabs(g.score - a.shownScore) < 1) a.shownScore = float(g.score);
@@ -383,10 +397,14 @@ void drawHUD(App& a) {
         std::snprintf(buf, sizeof buf, "STAGE %d", g.level + 1);
         textC(fontBody, buf, W / 2, y, 24, alpha(C_GOLD, al), 8);
         glowC(fontDisplay, levelName(g.level), W / 2 + (1 - in) * 80 * s, y + 30 * s, 44, alpha(C_WHITEISH, al), alpha({40, 200, 255, 120}, al), 4);
-        const char* briefs[] = {"The first outbreak. Cross the site before the Gel reaches the streets.",
+        const char* briefs[STAGE_COUNT] = {"The first outbreak. Cross the site before the Gel reaches the streets.",
                                 "The Gel ships out at sunset. Fight through the docks.",
-                                "The source lies beyond the waterfalls. End it."};
-        textC(fontBody, briefs[g.level % 3], W / 2, y + 120 * s, 22, alpha(C_WHITEISH, al), 2);
+                                "The harvest grounds lie beyond the waterfalls. Burn them down.",
+                                "The couriers run the rooftops at night. Follow the neon.",
+                                "The syndicate stores the Gel in the reservoir ice. Watch your footing.",
+                                "Deep in the mountain they refine it with magma. Don't touch the lava.",
+                                "The Syndicate Lab. Silas Vane is waiting by the last tank."};
+        textC(fontBody, briefs[g.level % STAGE_COUNT], W / 2, y + 120 * s, 22, alpha(C_WHITEISH, al), 2);
     }
 }
 
@@ -443,11 +461,26 @@ void drawStory(App& a) {
     float al = std::fmin(1.0f, a.modeTime * 1.5f);
     for (int i = 0; i < 12; i++)
         textC(fontBody, lines[i], W / 2, 168 * s + i * 34 * s, 22, alpha(i >= 10 ? C_CYAN : C_WHITEISH, al));
-    textC(fontBody, "One night to cut the supply line, from the towers to the heart of the jungle.", W / 2, 150 * s + 12 * 34 * s + 56 * s, 24, alpha(C_GOLD, al), 2);
+    textC(fontBody, "From the towers to the jungle, then into the syndicate's lair beneath the mountain.", W / 2, 150 * s + 12 * 34 * s + 56 * s, 24, alpha(C_GOLD, al), 2);
     if (int(a.time * 2) % 2 == 0) textC(fontBody, "ENTER  to choose your hero     ESC  to go back", W / 2, H - 50 * s, 20, C_WHITEISH, 2);
 }
 
+// Stages the player has reached are remembered between sessions.
+std::string progressPath() { return std::string(GetApplicationDirectory()) + "vice_progress.txt"; }
+void loadProgress(App& a) {
+    if (!FileExists(progressPath().c_str())) return;
+    char* txt = LoadFileText(progressPath().c_str());
+    if (txt) { a.unlocked = std::max(1, std::min(STAGE_COUNT, std::atoi(txt))); UnloadFileText(txt); }
+}
+void saveProgress(App& a) {
+    std::string v = std::to_string(a.unlocked);
+    SaveFileText(progressPath().c_str(), const_cast<char*>(v.c_str()));
+}
+
 void startStage(App& a, int level) {
+    if (level + 1 > a.unlocked) { a.unlocked = level + 1; saveProgress(a); }
+    a.stageStartScore = a.game.score;
+    a.bossMusic = false;
     loadLevel(a.game, level);
     a.game.mode = Playing;
     a.stageIntro = 3.8f;
@@ -459,7 +492,7 @@ void startStage(App& a, int level) {
 void newRun(App& a) {
     newGame(a.game, unsigned(std::time(nullptr)), a.selHero);
     a.shownScore = 0;
-    startStage(a, 0);
+    startStage(a, std::min(a.startLevel, a.unlocked - 1));
 }
 
 
@@ -512,7 +545,7 @@ void renderShowroom(App& a, bool hero, int index) {
     else drawEnemyShowcase(r, index, a.time, yaw);
     r.light({2.2f, 2.6f, 2.0f}, 8, tint, hero ? 0.9f : 0.5f);
     r.light({-2.4f, 1.6f, 1.4f}, 7, {0.8f, 0.85f, 1.0f}, 0.5f);
-    float height = hero ? 1.45f : (index == Brute ? 1.75f : (index == Drone ? 0.8f : 1.1f));
+    float height = hero ? 1.45f : (index == Boss ? 3.6f : (index == Brute ? 1.75f : (index == Drone ? 0.8f : 1.1f)));
     Camera3D cam{};
     float aspect = float(GetScreenWidth()) / GetScreenHeight();
     float dist = 3.0f + height * 1.2f;
@@ -640,6 +673,23 @@ void drawGallery(App& a, bool select, float dt) {
                               : "A / D  browse     TAB  heroes / enemies     1 / 2 / 3  pose     DRAG  rotate     ESC  back";
     textC(fontBody, foot, W / 2, H - 40 * s, 19, {150, 175, 195, 255}, 2);
     if (select) {
+        // Stage picker (only stages already reached)
+        if (keyTap(KEY_W) || keyTap(KEY_UP)) a.startLevel = (a.startLevel + 1) % a.unlocked;
+        if (keyTap(KEY_S) || keyTap(KEY_DOWN)) a.startLevel = (a.startLevel - 1 + a.unlocked) % a.unlocked;
+        a.startLevel = std::min(a.startLevel, a.unlocked - 1);
+        Rectangle sp = {W * 0.73f - 230 * s, H - 172 * s, 460 * s, 48 * s};
+        DrawRectangleRounded(sp, 0.3f, 6, {6, 14, 26, 200});
+        DrawRectangleRoundedLinesEx(sp, 0.3f, 6, 1.5f * s, Color{70, 230, 255, 80});
+        char sbuf[96];
+        std::snprintf(sbuf, sizeof sbuf, "STAGE %d  //  %s", a.startLevel + 1, levelName(a.startLevel));
+        textC(fontBody, sbuf, sp.x + sp.width / 2, sp.y + 12 * s, 20, C_WHITEISH, 2);
+        Rectangle sl = {sp.x + 6 * s, sp.y + 6 * s, 36 * s, 36 * s}, sr = {sp.x + sp.width - 42 * s, sp.y + 6 * s, 36 * s, 36 * s};
+        textC(fontDisplay, "<", sl.x + sl.width / 2, sl.y + 6 * s, 20, a.unlocked > 1 ? C_CYAN : Color{60, 80, 100, 255});
+        textC(fontDisplay, ">", sr.x + sr.width / 2, sr.y + 6 * s, 20, a.unlocked > 1 ? C_CYAN : Color{60, 80, 100, 255});
+        if (mouseTap(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(m, sl)) a.startLevel = (a.startLevel - 1 + a.unlocked) % a.unlocked;
+        if (mouseTap(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(m, sr)) a.startLevel = (a.startLevel + 1) % a.unlocked;
+        std::snprintf(sbuf, sizeof sbuf, "%d OF %d STAGES UNLOCKED   W / S  to change", a.unlocked, STAGE_COUNT);
+        textC(fontBody, sbuf, sp.x + sp.width / 2, sp.y - 24 * s, 16, {130, 150, 170, 255}, 2);
         Rectangle go = {W * 0.73f - 140 * s, H - 110 * s, 280 * s, 52 * s};
         bool hover = CheckCollisionPointRec(m, go);
         float pulse = 0.5f + 0.5f * sinf(a.time * 5);
@@ -695,9 +745,9 @@ void frame(App& a, float dt) {
     bool titleLike = g.mode == Title || g.mode == Help || g.mode == Story || g.mode == HeroSelect || g.mode == Characters;
     if (g.mode != a.lastMode) {
         if (g.mode == StageClear) { a.audio.play(S_CLEAR, 0.9f); a.stageKills[g.level] = g.kills; a.stageTime[g.level] = int(g.elapsed); }
-        if (g.mode == Victory) { a.audio.play(S_CLEAR, 1.0f, 0.9f); a.stageKills[2] = g.kills; a.stageTime[2] = int(g.elapsed); a.audio.setTrack(3); }
+        if (g.mode == Victory) { a.audio.play(S_CLEAR, 1.0f, 0.9f); a.stageKills[g.level] = g.kills; a.stageTime[g.level] = int(g.elapsed); a.audio.setTrack(7); }
         if (g.mode == GameOver) { a.audio.play(S_GAMEOVER, 0.9f); a.audio.setTrack(-1); }
-        if (g.mode == Title) a.audio.setTrack(3);
+        if (g.mode == Title) a.audio.setTrack(7);
         a.menuIndex = 0; a.modeTime = 0; a.lastMode = g.mode;
     }
 
@@ -708,6 +758,8 @@ void frame(App& a, float dt) {
         else if (a.fx.hitStop > 0) a.fx.hitStop -= dt;
         else updateGame(g, in, dt);
         a.stageIntro = std::fmax(0, a.stageIntro - dt);
+        bool bossAwake = g.bossIndex >= 0 && g.enemies[g.bossIndex].active;
+        if (bossAwake != a.bossMusic) { a.bossMusic = bossAwake; a.audio.setTrack(bossAwake ? 8 : g.level); }
         a.hintTime = std::fmax(0, a.hintTime - dt);
     }
     Game& view = titleLike ? a.demo : g;
@@ -787,7 +839,7 @@ void frame(App& a, float dt) {
         float pw = 520 * s, px = W / 2 - pw / 2, py = H * 0.34f;
         panel(px, py, pw, 220 * s);
         char buf[64];
-        int lvl = win ? 2 : g.level;
+        int lvl = g.level;
         auto row = [&](int i, const char* k, const std::string& v, Color c) {
             text(fontBody, k, px + 30 * s, py + 22 * s + i * 44 * s, 24, {150, 175, 195, 255});
             text(fontBody, v, px + pw - 30 * s - textW(fontBody, v, 30, 2), py + 18 * s + i * 44 * s, 30, c, 2);
@@ -809,10 +861,16 @@ void frame(App& a, float dt) {
         glowC(fontDisplay, "MISSION FAILED", W / 2, H * 0.24f, 64, C_RED, {255, 40, 60, 110}, 8);
         char buf[64]; std::snprintf(buf, sizeof buf, "FINAL SCORE  %07d", g.score);
         textC(fontBody, buf, W / 2, H * 0.24f + 86 * s, 32, C_GOLD, 3);
-        const char* items[] = {"RETRY FROM STAGE 1", "QUIT TO TITLE"};
-        int c = menu(a, items, 2, H * 0.52f);
-        if (c == 0) newRun(a);
-        if (c == 1) { g.mode = Title; a.camX = 14; }
+        const char* items[] = {"RETRY THIS STAGE", "RESTART FROM STAGE 1", "QUIT TO TITLE"};
+        int c = menu(a, items, 3, H * 0.5f);
+        if (c == 0) {
+            int level = g.level;
+            g.score = a.stageStartScore; a.shownScore = float(g.score);
+            g.p.lives = 3; g.p.hp = heroOf(g.p).maxHp; g.p.reserve = 0;
+            startStage(a, level);
+        }
+        if (c == 1) { a.startLevel = 0; newRun(a); }
+        if (c == 2) { g.mode = Title; a.camX = 14; }
     }
     if (a.audio.isMuted()) text(fontBody, "MUTED", W - 80 * s, H - 30 * s, 18, {150, 175, 195, 255});
     EndDrawing();
@@ -864,10 +922,12 @@ void capture(App& a, const char* dir) {
         shot(enemyNames[k]);
     }
     a.game.mode = Title;
-    for (int level = 0; level < 3; level++) {
-        int hero = level == 0 ? Kira : (level == 1 ? Marcus : Quinn);
-        newGame(a.game, 99, hero); startStage(a, level);
-        const float starts[3] = {150, 1700, 1060};
+    for (int level = 0; level < STAGE_COUNT + 1; level++) {
+        bool bossShot = level == STAGE_COUNT;
+        int stage = bossShot ? STAGE_COUNT - 1 : level;
+        int hero = level % 3 == 0 ? Kira : (level % 3 == 1 ? Marcus : Quinn);
+        newGame(a.game, 99, hero); startStage(a, stage);
+        const float starts[STAGE_COUNT + 1] = {150, 1700, 1060, 1100, 1000, 1200, 1300, 3100};
         a.game.p.x = starts[level]; a.game.p.y = 480;
         for (int i = 0; i < a.game.enemyCount; i++) {
             Enemy& e = a.game.enemies[i];
@@ -893,7 +953,9 @@ void capture(App& a, const char* dir) {
             drawHUD(a); drawCrosshair(a);
             EndDrawing();
         }
-        char name[32]; std::snprintf(name, sizeof name, "stage%d", level + 1);
+        char name[32];
+        if (bossShot) std::snprintf(name, sizeof name, "boss");
+        else std::snprintf(name, sizeof name, "stage%d", level + 1);
         shot(name);
     }
     a.game.mode = StageClear; a.lastMode = -1;
@@ -925,6 +987,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     app.audioOk = app.audio.init();
+    if (!captureMode) loadProgress(app);
     newGame(app.demo, 7);
     app.game.mode = Title;
     if (captureMode) {
