@@ -27,7 +27,7 @@ const HeroDef HEROES[HERO_COUNT] = {
      "CRYO GRENADES", 25, 4, 130, 420, 160, 900, 1.0f, 3.0f, false,
      "PHASE DASH", 4.0f},
     // Marcus "Anvil" Brody: slow, armoured powerhouse with a hammer, shotgun and rockets.
-    {"MARCUS BRODY", "THE ANVIL", 160, 190, 470, 0.3f, false,
+    {"MARCUS BRODY", "THE ANVIL", 160, 190, 490, 0.3f, false,
      "SHOCK HAMMER", 50, 0.26f, 0.55f, 100, 54,
      "SCATTER SHOTGUN", 12, 10, 5, 5, 620, 0.16f, 0.36f, 0.6f,
      "ROCKET LAUNCHER", 90, 3, 170, 720, 0, 0, 2.5f, 0.0f, true,
@@ -45,6 +45,7 @@ const EnemyDef ENEMIES[ENEMY_KINDS] = {
     {"GEL BRUTE", 160, 25, 200, 44, 60},
     {"SENTRY DRONE", 35, 8, 120, 34, 26},
     {"GEL SPITTER", 60, 10, 110, 34, 40},
+    {"THE GEL OVERLORD", 1400, 30, 5000, 90, 130},
 };
 
 const HeroDef& heroOf(const Player& p) { return HEROES[p.hero < 0 || p.hero >= HERO_COUNT ? 0 : p.hero]; }
@@ -52,6 +53,15 @@ const HeroDef& heroOf(const Player& p) { return HEROES[p.hero < 0 || p.hero >= H
 Rect enemyRect(const Enemy& e) {
     const EnemyDef& d = ENEMIES[e.kind < 0 || e.kind >= ENEMY_KINDS ? 0 : e.kind];
     return {e.x, e.y, d.w, d.h};
+}
+
+// Laser grids pulse: on for 1.8 s, off for 1.4 s, each column slightly out of step.
+bool laserOn(const Game& g, int col) { return std::fmod(g.elapsed + col * 0.21f, 3.2f) < 1.8f; }
+// Conveyor belts alternate direction from screen to screen.
+int conveyorDir(const Game& g, int col) { (void)g; return (col / 24) % 2 == 0 ? 1 : -1; }
+int bossPhaseOf(const Enemy& e) {
+    int maxHp = ENEMIES[Boss].hp;
+    return e.hp > maxHp * 2 / 3 ? 1 : (e.hp > maxHp / 3 ? 2 : 3);
 }
 
 int activeBullets(const Game& g) {
@@ -63,8 +73,9 @@ int activeBullets(const Game& g) {
 unsigned randomNumber(Game& g) { g.seed = g.seed * 1664525u + 1013904223u; return g.seed >> 8; }
 
 const char* levelName(int n) {
-    const char* names[] = {"THE CONSTRUCTION SITE", "RICARDO PORT", "CLIFFS / WATERFALLS / JUNGLE"};
-    return names[n < 0 ? 0 : (n > 2 ? 2 : n)];
+    const char* names[STAGE_COUNT] = {"THE CONSTRUCTION SITE", "RICARDO PORT", "CLIFFS / WATERFALLS / JUNGLE",
+                                      "THE NEON DISTRICT", "THE FROZEN DAM", "THE VOLCANIC MINE", "THE SYNDICATE LAB"};
+    return names[n < 0 ? 0 : (n >= STAGE_COUNT ? STAGE_COUNT - 1 : n)];
 }
 
 int currentScreen(const Game& g) { return int(clampValue(g.p.x / SCREEN_W, 0, float(g.screens - 1))); }
@@ -74,11 +85,11 @@ bool solidAt(const Game& g, int c, int r) {
     if (r < 0) return true;
     if (r >= ROWS) return false;
     char t = g.tiles[r][c];
-    return t == '#' || t == 'C' || t == 'M' || t == 'B' || (t == 'V' && g.crumble[r][c] >= 0);
+    return t == '#' || t == 'C' || t == 'M' || t == 'B' || t == 'I' || t == 'K' || (t == 'V' && g.crumble[r][c] >= 0);
 }
 
 bool isWaterColumn(const Game& g, int c) {
-    if (g.level != 2 || c < 0 || c >= g.screens * 24) return false;
+    if ((g.level != 2 && g.level != 4) || c < 0 || c >= g.screens * 24) return false;
     return g.tiles[ROWS - 1][c] == '.';
 }
 
@@ -142,6 +153,43 @@ static void buildMap(Game& g) {
             platform(g, b + 17, b + 20, 12, 'M');
             for (int y = 12; y < 14; y++) g.tiles[y][b + 7] = 'L';
             for (int y = 10; y < 14; y++) g.tiles[y][b + 14] = 'L';
+        } else if (g.level == 3) {
+            // Neon District rooftops: gaps between buildings, billboards, water towers.
+            bool odd = s % 2 == 1;
+            int gap = b + (odd ? 9 : 13);
+            if (s > 0) for (int y = 14; y < 16; y++) for (int x = gap; x <= gap + 2; x++) g.tiles[y][x] = '.';
+            int tower = b + (odd ? 15 : 4);
+            platform(g, tower, tower + 3, 10, '#');
+            for (int y = 10; y < 14; y++) g.tiles[y][tower] = 'L';
+            platform(g, b + (odd ? 2 : 17), b + (odd ? 5 : 20), 8, 'M');  // neon sign ledge
+            g.tiles[13][b + 21] = '#';                                   // rooftop AC unit
+            if (!odd) g.tiles[13][b + 2] = '#';
+        } else if (g.level == 4) {
+            // Frozen Dam: ice sheets, freezing water and the dam walkway.
+            platform(g, b, b + 23, 14, 'I');
+            platform(g, b, b + 3, 14, '#'); platform(g, b + 20, b + 23, 14, '#');
+            if (s % 2 == 1) for (int y = 14; y < 16; y++) for (int x = b + 9; x <= b + 11; x++) g.tiles[y][x] = '.';
+            platform(g, b + 4, b + 7, 11, 'I');
+            platform(g, b + 13, b + 19, 10, 'M');
+            for (int y = 10; y < 14; y++) g.tiles[y][b + 13] = 'L';
+        } else if (g.level == 5) {
+            // Volcanic Mine: lava pits crossed by crumbling rock, an upper tunnel and rock pillars.
+            if (s > 0) {
+                for (int x = b + 9; x <= b + 13; x++) { g.tiles[14][x] = 'B'; g.tiles[15][x] = 'H'; }
+            }
+            platform(g, b + 7, b + 15, 10, '#');
+            for (int y = 10; y < 14; y++) g.tiles[y][b + 6] = 'L';
+            g.tiles[12][b + 18] = '#'; g.tiles[13][b + 18] = '#';
+        } else if (g.level == 6) {
+            // Syndicate Lab: conveyors and laser grids; the last screen is the boss arena.
+            if (s < g.screens - 1) {
+                platform(g, b + 3, b + 8, 14, 'K');
+                platform(g, b + 12, b + 20, 9, 'M');
+                for (int y = 9; y < 14; y++) g.tiles[y][b + 12] = 'L';
+                for (int y = 10; y < 14; y++) g.tiles[y][b + 16] = 'Z';
+            } else {
+                platform(g, b + 3, b + 6, 12, 'M'); platform(g, b + 17, b + 20, 12, 'M');
+            }
         } else {
             platform(g, b + 5, b + 8, 12, '#'); platform(g, b + 12, b + 15, 10, 'V');
             platform(g, b + 18, b + 20, 12, '#');
@@ -165,7 +213,10 @@ static bool groundUnder(const Game& g, float x, float w) {
 
 void loadLevel(Game& g, int level) {
     int lives = g.p.lives, hp = g.p.hp, reserve = g.p.reserve, hero = g.p.hero;
-    g.level = level; g.screens = level == 0 ? 4 : (level == 1 ? 5 : 6);
+    const int screensPerStage[STAGE_COUNT] = {4, 5, 6, 5, 5, 5, 4};
+    level = level < 0 ? 0 : (level >= STAGE_COUNT ? STAGE_COUNT - 1 : level);
+    g.level = level; g.screens = screensPerStage[level];
+    g.bossIndex = -1; g.bossPhase = 0; g.bossDefeated = 0;
     g.p = Player(); g.p.lives = lives; g.p.hp = hp; g.p.reserve = reserve; g.p.hero = hero;
     const HeroDef& h = heroOf(g.p);
     g.p.ammo = h.gunAmmo; g.p.grenades = h.bombCount;
@@ -178,20 +229,28 @@ void loadLevel(Game& g, int level) {
     for (auto& e : g.enemies) e = Enemy();
     buildMap(g);
     // Enemy roster per stage: crawler, jumper, insect, leopard, shooter, warrior, fish, brute, drone, spitter
-    const int counts[3][ENEMY_KINDS] = {
-        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0},
-        {0, 0, 0, 10, 4, 8, 0, 2, 4, 0},
-        {0, 5, 7, 10, 0, 8, 10, 2, 2, 5}};
+    // Roster per stage: crawler, jumper, hornet, leopard, trooper, warrior, piranha, brute, drone, spitter, boss
+    const int counts[STAGE_COUNT][ENEMY_KINDS] = {
+        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0, 0},
+        {0, 0, 0, 10, 4, 8, 0, 2, 4, 0, 0},
+        {0, 5, 7, 10, 0, 8, 10, 2, 2, 5, 0},
+        {0, 5, 4, 4, 5, 0, 0, 2, 6, 0, 0},
+        {6, 5, 0, 4, 4, 0, 0, 3, 5, 0, 0},
+        {8, 0, 6, 0, 0, 0, 0, 4, 3, 4, 0},
+        {4, 0, 0, 0, 6, 0, 0, 3, 6, 0, 1}};
     int order[MAX_ENEMIES], count = 0;
-    for (int k = 0; k < ENEMY_KINDS; k++) for (int n = 0; n < counts[level][k] && count < MAX_ENEMIES; n++) order[count++] = k;
+    for (int k = 0; k < Boss; k++) for (int n = 0; n < counts[level][k] && count < MAX_ENEMIES; n++) order[count++] = k;
     // Fisher-Yates shuffles spawn order while preserving the per-stage totals.
     for (int i = count - 1; i > 0; i--) { int j = randomNumber(g) % (i + 1); int t = order[i]; order[i] = order[j]; order[j] = t; }
+    int regular = count;
+    for (int n = 0; n < counts[level][Boss]; n++) order[count++] = Boss;   // the boss always comes last
     g.enemyCount = count;
+    int usable = counts[level][Boss] ? g.screens - 1 : g.screens;          // keep the boss arena clear
     const int waterScreens[] = {0, 2, 4};
     int fishPlaced = 0;
     for (int i = 0; i < count; i++) {
         Enemy& e = g.enemies[i]; e.kind = order[i];
-        int screen = i * g.screens / count;
+        int screen = e.kind == Boss ? g.screens - 1 : i * usable / std::max(1, regular);
         e.x = float(screen * SCREEN_W + 260 + (i * 137) % 600);
         if (e.kind == Fish) {
             // Fish live only in the water pits, leaping between the stepping stones.
@@ -204,6 +263,10 @@ void loadLevel(Game& g, int level) {
             e.y = 350 + float(i % 3) * 45;
         } else if (e.kind == Drone) {
             e.y = 240 + float(i % 3) * 50;
+        } else if (e.kind == Boss) {
+            e.x = float(screen * SCREEN_W + 15 * TILE);
+            e.y = 560 - enemyRect(e).h;
+            g.bossIndex = i;
         } else {
             Rect r = enemyRect(e);
             // Slide a walker right (wrapping within its screen) until it stands on floor.
@@ -265,6 +328,13 @@ void hitEnemy(Game& g, int i, int damage) {
     if (e.hp > 0) return;
     e.active = false; g.kills++;
     g.score += ENEMIES[e.kind].points;
+    if (e.kind == Boss) {
+        Rect r = enemyRect(e);
+        g.bossDefeated = 0.01f;
+        g.explosion = .3f; g.explosionX = r.x + r.w / 2; g.explosionY = r.y + r.h / 2; g.explosionRadius = 260; g.explodeSerial++;
+        for (auto& b : g.bolts) b.active = false;
+        return;
+    }
     if (e.kind == Crawler || e.kind == Brute) addPickup(g, e.x, e.y + enemyRect(e).h - 28, int(randomNumber(g) % 2) ? Ammo : DamageBoost, 14);
 }
 
@@ -272,8 +342,26 @@ void completeLevel(Game& g) {
     if (g.mode != Playing) return;
     g.score += 1000 + 500 * g.level;
     if (g.level == 0) g.score += g.elapsed < 30 ? 1200 : (g.elapsed < 45 ? 1000 : (g.elapsed < 60 ? 500 : 0));
-    if (g.level == 2) { if (g.deaths == 0) g.score += 5000; g.mode = Victory; }
+    if (g.level == STAGE_COUNT - 1) { if (g.deaths == 0) g.score += 5000; g.mode = Victory; }
     else g.mode = StageClear;
+}
+
+static void spawnBolt(Game& g, float x, float y, float vx, float vy, float gravity, int damage) {
+    for (auto& b : g.bolts)
+        if (!b.active) {
+            b = Projectile();
+            b.x = x; b.y = y; b.vx = vx; b.vy = vy; b.gravity = gravity; b.damage = damage; b.life = 5; b.active = true;
+            g.boltSerial++;
+            return;
+        }
+}
+
+// Adds a new enemy at runtime (used by the boss to call in drones).
+static void spawnEnemy(Game& g, int kind, float x, float y) {
+    if (g.enemyCount >= MAX_ENEMIES) return;
+    Enemy& e = g.enemies[g.enemyCount++];
+    e = Enemy(); e.kind = kind; e.hp = ENEMIES[kind].hp; e.x = x; e.y = y; e.homeX = x; e.homeY = y;
+    e.active = e.spawned = true;
 }
 
 // Enemy projectile. Aimed shots head for the player; lobbed ones arc under gravity.
@@ -313,7 +401,7 @@ static void explode(Game& g, float x, float y, int damage, float radius, float f
         if (g.enemies[i].active) {
             Rect r = enemyRect(g.enemies[i]); float dx = r.x + r.w / 2 - x, dy = r.y + r.h / 2 - y;
             if (dx * dx + dy * dy < radius * radius) {
-                if (freeze > 0) g.enemies[i].frozen = freeze;
+                if (freeze > 0) g.enemies[i].frozen = g.enemies[i].kind == Boss ? std::min(freeze, 0.8f) : freeze;
                 hitEnemy(g, i, damage);
             }
         }
@@ -379,7 +467,7 @@ static void special(Game& g) {
             Rect r = enemyRect(e);
             float ex = r.x + r.w / 2 - (p.x + 14), ey = r.y + r.h - (p.y + 54);
             if (std::fabs(ex) < 170 && std::fabs(ey) < 90) {
-                if (e.kind != Insect && e.kind != Drone && e.kind != Fish) e.vy = -320;
+                if (e.kind != Insect && e.kind != Drone && e.kind != Fish && e.kind != Boss) e.vy = -320;
                 hitEnemy(g, i, 40);
             }
         }
@@ -424,8 +512,18 @@ static void updatePlayer(Game& g, const Input& in, float dt) {
     bool wantCrouch = in.down && p.grounded && !ladder && p.dash <= 0;
     if (wantCrouch && !p.crouch) { p.y += 24; p.crouch = true; }
     if (!wantCrouch && p.crouch && !blocked(g, {p.x, p.y - 24, 28, 54})) { p.y -= 24; p.crouch = false; }
-    p.vx = (in.right - in.left) * (p.crouch ? hero.speed * 0.53f : hero.speed);
-    if (p.vx != 0) p.facing = p.vx > 0 ? 1 : -1;
+    float targetVx = (in.right - in.left) * (p.crouch ? hero.speed * 0.53f : hero.speed);
+    int footCol = int((p.x + 14) / TILE), footRow = int((p.y + (p.crouch ? 30 : 54) + 2) / TILE);
+    char under = (p.grounded && footRow >= 0 && footRow < ROWS && footCol >= 0 && footCol < COLS) ? g.tiles[footRow][footCol] : '.';
+    if (under == 'I') {
+        // Ice: slow to start, slow to stop.
+        float acc = 520 * dt;
+        p.vx += clampValue(targetVx - p.vx, -acc, acc);
+    } else {
+        p.vx = targetVx;
+    }
+    if (under == 'K') p.vx += conveyorDir(g, footCol) * 110.0f;
+    if (targetVx != 0) p.facing = targetVx > 0 ? 1 : -1;
     if (ladder && (in.up || in.down) && !(atLadderTop && in.up)) {
         p.climbing = true; p.vy = (in.down - in.up) * 160.0f; p.jumps = 0;
         p.vx = 0;
@@ -493,7 +591,7 @@ static void updatePlayer(Game& g, const Input& in, float dt) {
             Enemy& e = g.enemies[i];
             if (e.active && e.lastSwing != g.swingSerial && overlaps(melee, enemyRect(e))) {
                 e.lastSwing = g.swingSerial;
-                if (p.hero == Marcus && e.kind != Drone && e.kind != Insect && e.kind != Fish) { e.vy = -220; e.vx = p.facing * 120.0f; }
+                if (p.hero == Marcus && e.kind != Drone && e.kind != Insect && e.kind != Fish && e.kind != Boss) { e.vy = -220; e.vx = p.facing * 120.0f; }
                 hitEnemy(g, i, damage);
             }
         }
@@ -543,6 +641,49 @@ static void updateEnemies(Game& g, float dt) {
             e.x += clampValue(targetX - e.x, -90 * dt, 90 * dt);
             e.y += clampValue(targetY - e.y, -70 * dt, 70 * dt) + std::sin(e.timer * 4) * 0.6f;
             if (e.timer > 2.6f) { fireBolt(g, e, true, false); e.timer = 0; }
+        } else if (e.kind == Boss) {
+            int phase = bossPhaseOf(e);
+            if (phase != g.bossPhase) { g.bossPhase = phase; g.bossAttackSerial++; e.timer = 0; }
+            float dx = g.p.x + 14 - (e.x + r.w / 2);
+            float cx = e.x + r.w / 2, cy = e.y + 40;
+            e.vx = std::fabs(dx) < 150 ? 0.0f : float(e.dir * (30 + 25 * phase));
+            if (phase == 1 && e.timer > 2.0f) {
+                // Fan of three aimed plasma bolts
+                float tx = g.p.x + 14 - cx, ty = g.p.y + 27 - cy, a = std::atan2(ty, tx);
+                for (int k = -1; k <= 1; k++) spawnBolt(g, cx, cy, std::cos(a + k * 0.25f) * 280, std::sin(a + k * 0.25f) * 280, 0, 14);
+                e.timer = 0; g.bossAttackSerial++;
+            } else if (phase == 2) {
+                if (e.grounded && e.charge <= 0 && e.timer > 2.4f) { e.vy = -640; e.charge = 1; e.timer = 0; }
+                if (e.grounded && e.charge > 0 && e.vy >= 0 && e.timer > 0.2f) {
+                    // Landing: shockwaves race along the floor both ways
+                    float fy = e.y + r.h - 18;
+                    spawnBolt(g, cx, fy, 330, 0, 0, 16); spawnBolt(g, cx, fy, -330, 0, 0, 16);
+                    e.charge = 0; g.bossAttackSerial++;
+                    g.explosion = .3f; g.explosionX = cx; g.explosionY = e.y + r.h; g.explosionRadius = 120;
+                }
+                if (e.charge <= 0 && std::fmod(e.timer, 1.6f) < dt) {
+                    float tx = g.p.x + 14 - cx, ty = g.p.y + 27 - cy, len = std::max(1.0f, std::sqrt(tx * tx + ty * ty));
+                    spawnBolt(g, cx, cy, tx / len * 300, ty / len * 300, 0, 12);
+                }
+            } else if (phase == 3) {
+                if (e.timer > 1.8f) {
+                    // Rain of lobbed gel blobs around the hero
+                    for (int k = 0; k < 4; k++) {
+                        float t = 1.1f, tx = g.p.x + 14 + (k - 1.5f) * 70 - cx, ty = g.p.y + 27 - cy;
+                        spawnBolt(g, cx, cy - 30, clampValue(tx / t, -420, 420), clampValue((ty - 0.5f * 700 * t * t) / t, -750, 200), 700, 14);
+                    }
+                    e.timer = 0; g.bossAttackSerial++;
+                }
+                e.charge += dt;
+                if (e.charge > 7) {
+                    int drones = 0;
+                    for (int k = 0; k < g.enemyCount; k++) drones += g.enemies[k].active && g.enemies[k].kind == Drone;
+                    if (drones < 3) { spawnEnemy(g, Drone, cx - 200, 200); spawnEnemy(g, Drone, cx + 200, 200); g.bossAttackSerial++; }
+                    e.charge = 0;
+                }
+            }
+            e.vy = clampValue(e.vy + 1100 * dt, -700, 700);
+            moveBody(g, e.x, e.y, e.vx, e.vy, r.w, r.h, dt, e.grounded);
         } else if (e.kind == Fish) {
             e.y = e.homeY - std::fabs(std::sin(e.timer * 1.8f)) * 190;
             if (e.timer > 3.5f) { fireBolt(g, e, false, false); e.timer = 0; }
@@ -635,6 +776,24 @@ void updateGame(Game& g, const Input& in, float dt) {
     updateEnemies(g, worldDt); updateProjectiles(g, worldDt);
     Rect body = playerRect(g.p);
     Rect feet = {g.p.x, g.p.y + body.h, 28, 3};
+    // Lava and laser grids
+    {
+        int c0 = int(body.x / TILE), c1 = int((body.x + body.w - 1) / TILE);
+        int r0 = std::max(0, int(body.y / TILE)), r1 = std::min(ROWS - 1, int((body.y + body.h - 1) / TILE));
+        bool lava = false, laser = false;
+        for (int r = r0; r <= r1; r++)
+            for (int c = c0; c <= c1; c++) {
+                if (c < 0 || c >= COLS) continue;
+                if (g.tiles[r][c] == 'H') lava = true;
+                if (g.tiles[r][c] == 'Z' && laserOn(g, c)) laser = true;
+            }
+        if (lava && g.p.y + body.h > 15 * TILE + 8) { g.lavaSerial++; g.p.hurt = 0; g.p.shield = 0; loseLife(g); if (g.mode != Playing) return; }
+        if (laser) damagePlayer(g, 20);
+    }
+    if (g.bossDefeated > 0) {
+        g.bossDefeated += dt;
+        if (g.bossDefeated > 2.8f) { completeLevel(g); return; }
+    }
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < g.screens * 24; x++) {
             float& timer = g.crumble[y][x]; char& tile = g.tiles[y][x];
@@ -667,5 +826,6 @@ void updateGame(Game& g, const Input& in, float dt) {
             p.life -= dt; if (p.life <= 0) p.active = false;
             if (p.active && overlaps(playerRect(g.p), {p.x, p.y, 28, 28})) { collectPickup(g, p.kind); p.active = false; }
         }
-    if (g.p.x >= g.screens * SCREEN_W - 70) completeLevel(g);
+    // The final stage ends when the boss falls, not at the edge.
+    if (g.level != STAGE_COUNT - 1 && g.p.x >= g.screens * SCREEN_W - 70) completeLevel(g);
 }
