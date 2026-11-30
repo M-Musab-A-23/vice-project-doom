@@ -7,7 +7,8 @@
 enum Mat {
     M_PAINT = 0, M_STEEL = 1, M_CONCRETE = 2, M_CONTAINER = 3, M_GRATE = 4, M_ROCK = 5,
     M_LEAVES = 6, M_WOOD = 7, M_WATER = 8, M_WATERFALL = 9, M_WINDOWS = 10, M_SKIN = 11,
-    M_HAZARD = 13, M_EMISSIVE = 12, M_METAL = 14, M_LEOPARD = 15, M_FABRIC = 16
+    M_HAZARD = 13, M_EMISSIVE = 12, M_METAL = 14, M_LEOPARD = 15, M_FABRIC = 16,
+    M_CONVEYOR = 17, M_ICE = 18, M_LAVA = 19, M_SNOWROCK = 20, M_BASALT = 21
 };
 enum MeshId { MESH_CUBE, MESH_SPHERE, MESH_GEM, MESH_CYLINDER, MESH_CONE, MESH_COUNT };
 
@@ -59,7 +60,7 @@ public:
     void boxM(Matrix parent, Vector3 center, Vector3 size, Vector3 rotDeg, Vector3 color, int mat, float emissive = 0, float flash = 0);
     void shape(int mesh, Matrix parent, Vector3 center, Vector3 size, Vector3 rotDeg, Vector3 color, int mat, float emissive = 0, float flash = 0);
     void light(Vector3 pos, float radius, Vector3 color, float intensity);
-    void water(Vector3 center, Vector2 size, Vector3 color);
+    void water(Vector3 center, Vector2 size, Vector3 color, int mat = M_WATER);
 
     void emit(const Particle& p);
     void updateParticles(float dt);
@@ -82,7 +83,7 @@ private:
     std::vector<DrawCmd> cmds;
     std::vector<PointLight> lights;
     std::vector<Particle> particles;
-    struct WaterCmd { Vector3 c; Vector3 color; };
+    struct WaterCmd { Vector3 c; Vector3 color; int mat; };
     std::vector<WaterCmd> waters;
     // uniform locations
     int uMatId = -1, uEmissive = -1, uPartSize = -1, uFlash = -1, uViewPos = -1, uSunDir = -1, uSunColor = -1;

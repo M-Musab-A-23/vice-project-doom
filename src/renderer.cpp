@@ -175,7 +175,7 @@ void Renderer::light(Vector3 pos, float radius, Vector3 color, float intensity) 
     lights.push_back({pos, radius, color, intensity});
 }
 
-void Renderer::water(Vector3 center, Vector2, Vector3 color) { waters.push_back({center, color}); }
+void Renderer::water(Vector3 center, Vector2, Vector3 color, int mat) { waters.push_back({center, color, mat}); }
 
 void Renderer::emit(const Particle& p) {
     if (particles.size() < 4000) particles.push_back(p);
@@ -327,7 +327,7 @@ void Renderer::render(const Camera3D& cam, const StageLook& look, float time, fl
     SetShaderValue(lit, uShadowMap, &slot, SHADER_UNIFORM_INT);
     drawList(false);
     for (const auto& wtr : waters) {
-        int mid = M_WATER; float zero = 0; Vector3 nosize = {0, 0, 0};
+        int mid = wtr.mat; float zero = 0; Vector3 nosize = {0, 0, 0};
         SetShaderValue(lit, uMatId, &mid, SHADER_UNIFORM_INT);
         SetShaderValue(lit, uEmissive, &zero, SHADER_UNIFORM_FLOAT);
         SetShaderValue(lit, uPartSize, &nosize, SHADER_UNIFORM_VEC3);
