@@ -99,6 +99,9 @@ static Vector3 enemyColor(int kind) {
         case Leopard: return rgb(255, 190, 70);
         case Shooter: return rgb(80, 255, 130);
         case Warrior: return rgb(255, 120, 60);
+        case Brute: return rgb(120, 255, 80);
+        case Drone: return rgb(255, 70, 60);
+        case Spitter: return rgb(190, 255, 70);
         default: return rgb(90, 220, 255);
     }
 }
@@ -145,9 +148,10 @@ void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt
     const Player& p = g.p;
     Vector3 pc = {WX(p.x + 14), WY(p.y + (p.crouch ? 15 : 27)), 0};
     Vector3 feet = {WX(p.x + 14), WY(p.y + (p.crouch ? 30 : 54)), 0};
-    if (fx.level != g.level) {
+    if (fx.level != g.level || g.shotSerial < fx.shotSerial || g.jumpSerial < fx.jumpSerial) {
         FxState fresh; fresh.level = g.level;
         fresh.shotSerial = g.shotSerial; fresh.hitSerial = g.hitSerial; fresh.pickupSerial = g.pickupSerial;
+        fresh.impactSerial = g.bulletImpactSerial; fresh.specialSerial = g.specialSerial;
         fresh.jumpSerial = g.jumpSerial; fresh.boltSerial = g.boltSerial; fresh.explodeSerial = g.explodeSerial;
         fresh.deaths = g.deaths; fresh.score = g.score; fresh.lives = p.lives; fresh.healthSerial = g.healthSerial;
         for (int i = 0; i < MAX_ENEMIES; i++) { fresh.enemyActive[i] = g.enemies[i].active; fresh.enemySpawned[i] = g.enemies[i].spawned; }
@@ -160,45 +164,110 @@ void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt
     fx.muzzle = std::fmax(0, fx.muzzle - dt * 9);
     fx.hurtPulse = std::fmax(0, fx.hurtPulse - dt * 1.6f);
 
+    const HeroDef& hero = heroOf(p);
     // Player shots
     if (g.shotSerial != fx.shotSerial) {
         fx.shotSerial = g.shotSerial;
         Vector3 hand = Vector3Add(pc, {p.facing * 0.45f, 0.12f, 0.15f});
-        if (p.weapon == 1) { play(S_WHIP, 0.8f, frand(0.95f, 1.08f)); spark(r, Vector3Add(hand, {p.facing * 1.2f, 0, 0}), rgb(80, 240, 255), 10, 4); }
-        if (p.weapon == 2) {
-            play(S_SHOT, 0.9f, p.boost > 0 ? 0.8f : 1.0f); fx.muzzle = 1; fx.shake = std::fmax(fx.shake, 0.18f);
-            Vector3 mz = {WX(g.bullet.x), WY(g.bullet.y), 0.15f};
-            spark(r, mz, rgb(255, 220, 120), 14, 5, 0.25f, 0.16f);
-            smoke(r, mz, rgb(120, 120, 120), 3, 0.1f, 0.8f, 0.5f);
+        if (p.weapon == 1) {
+            Vector3 tip = Vector3Add(hand, {p.facing * hero.meleeReach / TILE * 0.6f, 0, 0});
+            if (p.hero == Quinn) { play(S_WHIP, 0.8f, frand(0.95f, 1.08f)); spark(r, tip, rgb(80, 240, 255), 10, 4); }
+            if (p.hero == Kira) { play(S_WHIP, 0.6f, frand(1.35f, 1.5f)); spark(r, tip, rgb(255, 80, 210), 8, 3, 0.3f); }
+            if (p.hero == Marcus) { play(S_LAND, 0.9f, 0.7f); play(S_WHIP, 0.5f, 0.6f); spark(r, tip, rgb(255, 170, 60), 14, 4); fx.shake = std::fmax(fx.shake, 0.25f); }
         }
-        if (p.weapon == 3) play(S_THROW, 0.8f);
+        if (p.weapon == 2) {
+            float pitch = p.hero == Kira ? frand(1.35f, 1.5f) : (p.hero == Marcus ? 0.72f : 1.0f);
+            play(S_SHOT, p.hero == Kira ? 0.45f : 0.9f, p.boost > 0 ? pitch * 0.8f : pitch);
+            fx.muzzle = 1; fx.shake = std::fmax(fx.shake, p.hero == Marcus ? 0.35f : (p.hero == Kira ? 0.08f : 0.18f));
+            Vector3 mz = Vector3Add(hand, {p.facing * 0.35f, 0, 0});
+            for (const auto& b : g.bullets) if (b.active && b.life > hero.gunLife - 0.03f) { mz = {WX(b.x), WY(b.y), 0.15f}; break; }
+            spark(r, mz, rgb(255, 220, 120), p.hero == Marcus ? 24 : 10, 5, 0.25f, 0.16f);
+            smoke(r, mz, rgb(120, 120, 120), p.hero == Marcus ? 6 : 2, 0.1f, 0.8f, 0.5f);
+        }
+        if (p.weapon == 3) play(p.hero == Marcus ? S_SHOT : S_THROW, 0.8f, p.hero == Marcus ? 0.55f : 1.0f);
     }
-    // Bullet impacts and trail
-    if (g.bullet.active) {
-        Particle q{}; q.pos = {WX(g.bullet.x), WY(g.bullet.y), 0.1f}; q.vel = Z3;
-        q.color = p.boost > 0 ? rgb(255, 90, 60) : rgb(255, 210, 110); q.life = q.maxLife = 0.18f;
-        q.size = 0.22f; q.endSize = 0.02f; q.blend = P_ADD; r.emit(q);
-        fx.bulletX = g.bullet.x; fx.bulletY = g.bullet.y;
-    } else if (fx.bulletActive) {
-        spark(r, {WX(fx.bulletX), WY(fx.bulletY), 0.1f}, rgb(255, 200, 90), 12, 4, 0.35f);
-        play(S_HIT, 0.4f, 1.4f);
+    // Bullet trails and impacts
+    Vector3 bulletCol = p.boost > 0 ? rgb(255, 90, 60) : (p.hero == Kira ? rgb(255, 90, 220) : (p.hero == Marcus ? rgb(255, 160, 70) : rgb(255, 210, 110)));
+    for (const auto& b : g.bullets)
+        if (b.active) {
+            Particle q{}; q.pos = {WX(b.x), WY(b.y), 0.1f}; q.vel = Z3;
+            q.color = bulletCol; q.life = q.maxLife = p.hero == Quinn ? 0.18f : 0.1f;
+            q.size = p.hero == Quinn ? 0.22f : 0.14f; q.endSize = 0.02f; q.blend = P_ADD; r.emit(q);
+        }
+    if (g.bulletImpactSerial != fx.impactSerial) {
+        fx.impactSerial = g.bulletImpactSerial;
+        spark(r, {WX(g.impactX), WY(g.impactY), 0.1f}, bulletCol, 10, 4, 0.3f);
+        play(S_HIT, 0.3f, 1.4f);
     }
-    fx.bulletActive = g.bullet.active;
     if (g.grenade.active) {
         Particle q{}; q.pos = {WX(g.grenade.x + 6), WY(g.grenade.y + 6), 0}; q.vel = {0, 0.4f, 0};
-        q.color = rgb(150, 150, 150); q.life = q.maxLife = 0.6f; q.size = 0.15f; q.endSize = 0.45f; q.blend = P_ALPHA; q.drag = 1;
+        if (p.hero == Marcus) {
+            q.color = rgb(255, 150, 60); q.life = q.maxLife = 0.25f; q.size = 0.35f; q.endSize = 0.05f; q.blend = P_ADD;
+            r.emit(q);
+            q.color = rgb(130, 125, 120); q.life = q.maxLife = 0.9f; q.size = 0.2f; q.endSize = 0.7f; q.blend = P_ALPHA; q.drag = 1;
+        } else if (p.hero == Kira) {
+            q.color = rgb(140, 220, 255); q.life = q.maxLife = 0.4f; q.size = 0.16f; q.endSize = 0.02f; q.blend = P_ADD;
+        } else {
+            q.color = rgb(150, 150, 150); q.life = q.maxLife = 0.6f; q.size = 0.15f; q.endSize = 0.45f; q.blend = P_ALPHA; q.drag = 1;
+        }
         r.emit(q);
     }
-    // Grenade explosions
+    // Grenade / rocket explosions
     if (g.explodeSerial != fx.explodeSerial) {
         fx.explodeSerial = g.explodeSerial;
-        Vector3 c = {WX(g.explosionX + 6), WY(g.explosionY + 6), 0};
-        spark(r, c, rgb(255, 170, 60), 70, 11, 0.7f, 0.3f);
-        spark(r, c, rgb(255, 240, 200), 25, 6, 0.3f, 0.5f);
-        smoke(r, c, rgb(70, 62, 58), 22, 1.0f, 2.2f, 2.2f);
-        debris(r, c, rgb(90, 80, 70), 18, 6);
-        fx.shake = 1.0f; fx.hitStop = 0.05f;
-        play(S_EXPLODE, 1.0f);
+        Vector3 c = {WX(g.explosionX), WY(g.explosionY), 0};
+        if (p.hero == Kira) {
+            spark(r, c, rgb(150, 230, 255), 70, 9, 0.8f, 0.25f);
+            spark(r, c, rgb(255, 255, 255), 20, 5, 0.4f, 0.4f);
+            smoke(r, c, rgb(200, 230, 245), 14, 0.9f, 1.6f, 1.8f);
+            debris(r, c, rgb(170, 220, 240), 14, 5, 0.12f);
+            fx.shake = 0.5f;
+            play(S_CRUMBLE, 0.9f, 1.6f); play(S_EXPLODE, 0.5f, 1.5f);
+        } else {
+            float big = p.hero == Marcus ? 1.3f : 1.0f;
+            spark(r, c, rgb(255, 170, 60), int(70 * big), 11 * big, 0.7f, 0.3f);
+            spark(r, c, rgb(255, 240, 200), 25, 6, 0.3f, 0.5f);
+            smoke(r, c, rgb(70, 62, 58), int(22 * big), 1.0f, 2.2f, 2.2f * big);
+            debris(r, c, rgb(90, 80, 70), 18, 6);
+            fx.shake = 1.0f;
+            play(S_EXPLODE, 1.0f, p.hero == Marcus ? 0.85f : 1.0f);
+        }
+        fx.hitStop = 0.05f;
+    }
+    // Hero specials
+    if (g.specialSerial != fx.specialSerial) {
+        fx.specialSerial = g.specialSerial;
+        if (p.hero == Quinn) {
+            for (int k = 0; k < 40; k++) {
+                Particle q{}; float a = k / 40.0f * 2 * PI;
+                q.pos = pc; q.vel = {cosf(a) * 9, sinf(a) * 9, 0};
+                q.color = rgb(190, 130, 255); q.life = q.maxLife = 0.6f; q.size = 0.3f; q.endSize = 0.05f; q.drag = 2; q.blend = P_ADD;
+                r.emit(q);
+            }
+            play(S_PICKUP, 0.8f, 0.6f); play(S_BOLT, 0.5f, 0.5f);
+        } else if (p.hero == Kira) {
+            spark(r, pc, rgb(255, 80, 220), 24, 4, 0.4f);
+            play(S_WHIP, 0.8f, 0.8f); play(S_JUMP, 0.5f, 1.6f);
+        } else {
+            Vector3 f = {WX(p.x + 14), WY(p.y + 54), 0};
+            for (int k = 0; k < 48; k++) {
+                Particle q{}; float a = k / 48.0f * 2 * PI;
+                q.pos = Vector3Add(f, {0, 0.1f, 0}); q.vel = {cosf(a) * 8, 0.6f, sinf(a) * 3};
+                q.color = rgb(255, 170, 70); q.life = q.maxLife = 0.5f; q.size = 0.35f; q.endSize = 0.05f; q.drag = 2.5f; q.blend = P_ADD;
+                r.emit(q);
+            }
+            smoke(r, f, rgb(140, 125, 110), 16, 1.6f, 1.2f, 1.4f);
+            debris(r, f, rgb(110, 100, 90), 16, 5, 0.16f);
+            fx.shake = 1.2f; fx.hitStop = 0.06f;
+            play(S_EXPLODE, 0.9f, 0.7f); play(S_CRUMBLE, 0.8f, 0.8f);
+        }
+    }
+    if (p.dash > 0) {
+        for (int k = 0; k < 3; k++) {
+            Particle q{}; q.pos = Vector3Add(pc, {frand(-0.2f, 0.2f), frand(-0.6f, 0.6f), frand(-0.2f, 0.2f)});
+            q.color = rgb(255, 80, 220); q.life = q.maxLife = 0.35f; q.size = 0.3f; q.endSize = 0.02f; q.blend = P_ADD;
+            r.emit(q);
+        }
     }
     // Enemy hits, spawns and kills
     if (g.hitSerial != fx.hitSerial) {
@@ -226,8 +295,7 @@ void sceneEvents(const Game& g, FxState& fx, Renderer& r, Audio* audio, float dt
             spark(r, c, col, 40, 7, 0.6f, 0.2f);
             debris(r, c, mul(col, 0.6f), 10, 5, 0.16f);
             smoke(r, c, rgb(60, 55, 60), 6, 0.4f, 1.2f, 1.2f);
-            const int points[] = {50, 75, 75, 100, 100, 125, 100};
-            char text[16]; std::snprintf(text, sizeof text, "+%d", points[e.kind]);
+            char text[16]; std::snprintf(text, sizeof text, "+%d", ENEMIES[e.kind].points);
             fx.popups.push_back({Vector3Add(c, {0, 0.6f, 0}), text, {255, 225, 120, 255}, 1.1f});
             fx.shake = std::fmax(fx.shake, 0.3f);
             fx.hitStop = 0.035f;
@@ -725,24 +793,52 @@ static void drawBackdrop(Renderer& r, const Game& g, float time, float camX) {
 // ---------------------------------------------------------------------------
 // Characters
 // ---------------------------------------------------------------------------
+static float showcaseYaw = 0;   // extra yaw used by the character gallery
+static bool showcase = false;
+
 static Matrix facingRoot(float x, float y, int facing, float extraYaw = 0) {
+    // Negative yaw turns the model's front (+X) toward the camera.
     float yaw = facing > 0 ? -28.0f : 208.0f;
+    if (showcase) yaw = showcaseYaw;
     return trs({x, y, 0}, {0, yaw + extraYaw, 0}, {1, 1, 1});
 }
 
-static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time) {
+struct HeroStyle {
+    Vector3 suit, armor, trim, skin, boot, accent, helmet;
+    Vector3 scale;   // body proportions
+};
+
+static HeroStyle heroStyle(int hero) {
+    if (hero == Kira)
+        return {rgb(38, 26, 58), rgb(96, 66, 132), rgb(255, 70, 210), rgb(198, 150, 118), rgb(28, 22, 36), rgb(255, 200, 80), rgb(56, 40, 82), {0.92f, 0.97f, 0.9f}};
+    if (hero == Marcus)
+        return {rgb(52, 58, 40), rgb(104, 112, 74), rgb(255, 150, 40), rgb(150, 100, 72), rgb(30, 28, 24), rgb(220, 60, 40), rgb(70, 76, 52), {1.18f, 1.07f, 1.26f}};
+    return {rgb(34, 44, 64), rgb(70, 86, 112), rgb(50, 230, 255), rgb(220, 170, 140), rgb(24, 26, 32), rgb(240, 120, 40), rgb(40, 48, 66), {1, 1, 1}};
+}
+
+// Draws the selected hero with full animation. Pose override is used by the gallery
+// (0 = gameplay, 1 = idle, 2 = melee strike, 3 = aiming the gun).
+static void drawHero(Renderer& r, const Game& g, const FxState& fx, float time, int pose = 0) {
     const Player& p = g.p;
-    if (p.hurt > 0 && int(p.hurt * 14) % 2 == 1 && p.hurt < 1.9f) return; // blink while invulnerable
+    const HeroDef& hd = heroOf(p);
+    if (!pose && p.hurt > 0 && int(p.hurt * 14) % 2 == 1 && p.hurt < 1.9f) return; // blink while invulnerable
     float x = WX(p.x + 14), y = WY(p.y + (p.crouch ? 30 : 54));
-    float flash = p.hurt > 0.85f ? (p.hurt - 0.85f) * 5 : 0;
-    Matrix root = facingRoot(x, y, p.facing, p.climbing ? (p.facing > 0 ? 28 + 62 : -28 - 62) : 0);
-    if (p.climbing) root = trs({x, y, 0.25f}, {0, 180, 0}, {1, 1, 1}); // back to the camera, facing the ladder
-    Vector3 suit = rgb(34, 44, 64), armor = rgb(70, 86, 112), trim = rgb(50, 230, 255), skin = rgb(220, 170, 140), boot = rgb(24, 26, 32);
-    Vector3 orange = rgb(240, 120, 40);
+    float flash = !pose && p.hurt > 0.85f ? (p.hurt - 0.85f) * 5 : 0;
+    HeroStyle st = heroStyle(p.hero);
+    Matrix root = facingRoot(x, y, p.facing);
+    if (p.climbing && !pose) root = trs({x, y, 0.25f}, {0, 90, 0}, {1, 1, 1}); // back to the camera, facing the ladder
+    root = MatrixMultiply(MatrixScale(st.scale.x, st.scale.y, st.scale.z), root);
+    Vector3 suit = st.suit, armor = st.armor, trim = st.trim, skin = st.skin, boot = st.boot, accent = st.accent;
     float phase = fx.runPhase * 2.4f;
-    bool moving = p.grounded && std::fabs(p.vx) > 1 && !p.climbing;
+    bool moving = !pose && p.grounded && std::fabs(p.vx) > 1 && !p.climbing;
     float legA = 0, legB = 0, kneeA = 0, kneeB = 0, armA = 0, armB = 0, elbowA = 0, elbowB = 0, bob = 0, lean = 0, crouch = 0;
-    if (p.climbing) {
+    if (pose) {
+        float br = sinf(time * 2.2f);
+        bob = br * 0.012f; armA = 6 + br * 2; armB = -6 - br * 2; elbowA = elbowB = 12;
+        if (p.hero == Marcus) { legA = 8; legB = -8; }
+    } else if (p.dash > 0) {
+        legA = 50; legB = -40; kneeA = -70; kneeB = -20; armA = -60; armB = -50; lean = 30;
+    } else if (p.climbing) {
         float c = sinf(p.y / TILE * 5.5f);
         legA = 20 * c; legB = -20 * c; kneeA = -30 - 20 * c; kneeB = -30 + 20 * c;
         armA = 150 + 20 * c; armB = 150 - 20 * c; elbowA = elbowB = 15;
@@ -750,28 +846,31 @@ static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time)
         armA = armB = 170; legA = 15; legB = -10; kneeA = kneeB = -25;
     } else if (!p.grounded) {
         legA = 35; legB = -15; kneeA = -60; kneeB = -20; armA = -40; armB = 60; elbowA = elbowB = 40; lean = 6;
+        if (p.hero == Kira && p.jumps >= 2) { legA = 80; legB = 60; kneeA = kneeB = -120; lean = 20; } // tucked flip pose
         if (p.vy > 200) { legA = 10; legB = -5; kneeA = kneeB = -15; armA = 110; armB = 90; }
     } else if (p.crouch) {
         crouch = 0.55f; legA = 70; legB = 40; kneeA = -110; kneeB = -100; lean = 18; armA = 25; armB = -10; elbowA = elbowB = 30;
         if (std::fabs(p.vx) > 1) { legA += sinf(phase) * 15; legB -= sinf(phase) * 15; }
     } else if (moving) {
         float s = sinf(phase), c = cosf(phase);
-        legA = 42 * s; legB = -42 * s;
+        float stride = p.hero == Marcus ? 32.0f : (p.hero == Kira ? 50.0f : 42.0f);
+        legA = stride * s; legB = -stride * s;
         kneeA = -std::fmax(0, -c) * 75 - 8; kneeB = -std::fmax(0, c) * 75 - 8;
         armA = -38 * s; armB = 38 * s; elbowA = elbowB = 45;
-        bob = std::fabs(c) * 0.06f; lean = 10;
+        bob = std::fabs(c) * (p.hero == Marcus ? 0.04f : 0.06f); lean = p.hero == Kira ? 16 : 10;
     } else {
         float br = sinf(time * 2.2f);
         bob = br * 0.012f; armA = 6 + br * 2; armB = -6 - br * 2; elbowA = elbowB = 12;
     }
-    // Weapon arm aims at the cursor while attacking or when a gun is out.
-    bool aiming = (p.weapon == 2 || p.weapon == 3) && !p.climbing && p.vine < 0;
+    // Weapon arm aims at the cursor while a gun or explosive is out.
+    bool aiming = (pose == 3) || (!pose && (p.weapon == 2 || p.weapon == 3) && !p.climbing && p.vine < 0 && p.dash <= 0);
     float aimDeg = 90;
-    if (aiming && fx.aiming) {
+    if (aiming && fx.aiming && !pose) {
         float dx = fx.aimX - (p.x + 14), dy = fx.aimY - (p.y + 22);
         float lx = dx * p.facing, ly = -dy;
         if (lx * lx + ly * ly > 1) aimDeg = atan2f(lx, -ly) * RAD2DEG - lean;
     }
+    float attackT = pose == 2 ? fmodf(time * 1.3f, 1.0f) : (p.attackTime > 0 && p.weapon == 1 ? 1.0f - p.attackTime / hd.meleeTime : -1.0f);
     float hipY = 0.7f - crouch * 0.35f + bob;
     Matrix hips = joint(root, {0, hipY, 0}, {0, 0, -lean * 0.3f});
     // Legs
@@ -784,6 +883,7 @@ static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time)
         r.boxM(shin, {0, -0.15f, 0}, {0.14f, 0.32f, 0.14f}, Z3, armor, M_METAL, 0, flash);
         r.boxM(shin, {0.075f, -0.1f, 0}, {0.02f, 0.16f, 0.06f}, Z3, trim, M_EMISSIVE, 2.5f, flash);
         r.boxM(shin, {0.04f, -0.33f, 0}, {0.24f, 0.09f, 0.16f}, Z3, boot, M_PAINT, 0, flash);
+        if (p.hero == Marcus) r.boxM(shin, {0.06f, -0.05f, 0}, {0.08f, 0.12f, 0.17f}, Z3, armor, M_METAL, 0, flash); // knee guard
     }
     // Torso
     Matrix torso = joint(hips, {0, 0.02f, 0}, {0, 0, -lean});
@@ -794,52 +894,113 @@ static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time)
     r.boxM(chest, {0, 0.18f, 0}, {0.3f, 0.34f, 0.38f}, Z3, armor, M_METAL, 0, flash);
     r.boxM(chest, {0.155f, 0.2f, 0}, {0.02f, 0.18f, 0.22f}, Z3, suit, M_FABRIC, 0, flash);
     r.boxM(chest, {0.162f, 0.25f, 0}, {0.012f, 0.03f, 0.2f}, Z3, trim, M_EMISSIVE, 3.0f, flash);
-    r.boxM(chest, {-0.2f, 0.16f, 0}, {0.14f, 0.32f, 0.3f}, Z3, rgb(46, 54, 70), M_METAL, 0, flash);
-    r.boxM(chest, {-0.272f, 0.16f, 0.08f}, {0.01f, 0.22f, 0.05f}, Z3, orange, M_EMISSIVE, 2.0f + sinf(time * 4) * 0.8f, flash);
-    r.boxM(chest, {-0.272f, 0.16f, -0.08f}, {0.01f, 0.22f, 0.05f}, Z3, orange, M_EMISSIVE, 2.0f + cosf(time * 4) * 0.8f, flash);
-    // Head with helmet and visor
+    r.boxM(chest, {-0.2f, 0.16f, 0}, {0.14f, 0.32f, 0.3f}, Z3, st.helmet, M_METAL, 0, flash);
+    r.boxM(chest, {-0.272f, 0.16f, 0.08f}, {0.01f, 0.22f, 0.05f}, Z3, accent, M_EMISSIVE, 2.0f + sinf(time * 4) * 0.8f, flash);
+    r.boxM(chest, {-0.272f, 0.16f, -0.08f}, {0.01f, 0.22f, 0.05f}, Z3, accent, M_EMISSIVE, 2.0f + cosf(time * 4) * 0.8f, flash);
+    if (p.hero == Marcus) {
+        // Heavy shoulder plates and a chest rig
+        for (int side = -1; side <= 1; side += 2)
+            r.boxM(chest, {0, 0.34f, side * 0.25f}, {0.3f, 0.1f, 0.18f}, {side * -12.0f, 0, 0}, armor, M_METAL, 0, flash);
+        r.boxM(chest, {0.17f, 0.1f, 0}, {0.03f, 0.12f, 0.3f}, Z3, rgb(60, 50, 36), M_FABRIC, 0, flash);
+        if (p.weapon == 3 || pose) { // rocket launcher carried on the back
+            r.shape(MESH_CYLINDER, chest, {-0.24f, 0.3f, -0.12f}, {0.16f, 0.62f, 0.16f}, {0, 0, 80}, rgb(70, 78, 60), M_METAL, 0, flash);
+            r.shape(MESH_CYLINDER, chest, {-0.06f, 0.33f, -0.12f}, {0.12f, 0.04f, 0.12f}, {0, 0, 80}, accent, M_EMISSIVE, 1.5f, flash);
+        }
+    }
+    // Head
     Matrix neck = joint(chest, {0.01f, 0.37f, 0}, {0, 0, lean * 0.5f});
     r.boxM(neck, {0, 0.03f, 0}, {0.1f, 0.08f, 0.1f}, Z3, skin, M_SKIN, 0, flash);
     r.boxM(neck, {0.01f, 0.17f, 0}, {0.22f, 0.22f, 0.22f}, Z3, skin, M_SKIN, 0, flash);
-    r.boxM(neck, {-0.01f, 0.21f, 0}, {0.26f, 0.2f, 0.26f}, Z3, rgb(40, 48, 66), M_METAL, 0, flash);
-    r.boxM(neck, {0.12f, 0.19f, 0}, {0.04f, 0.06f, 0.24f}, Z3, trim, M_EMISSIVE, 4.0f, flash);
-    r.boxM(neck, {-0.02f, 0.33f, 0}, {0.2f, 0.04f, 0.04f}, Z3, orange, M_PAINT, 0, flash);
-    // Arms; the gun arm is the one nearer the camera.
+    if (p.hero == Kira) {
+        // Visor band, hair and a swinging ponytail
+        r.boxM(neck, {-0.01f, 0.25f, 0}, {0.25f, 0.12f, 0.25f}, Z3, rgb(40, 20, 50), M_FABRIC, 0, flash);
+        r.boxM(neck, {0.115f, 0.19f, 0}, {0.03f, 0.05f, 0.25f}, Z3, trim, M_EMISSIVE, 4.0f, flash);
+        float sway = sinf(time * 6 + p.x * 0.02f) * 15 - std::fmin(40.0f, std::fabs(p.vx) * 0.12f);
+        Matrix tail = joint(neck, {-0.12f, 0.27f, 0}, {0, 0, 140 + sway});
+        r.boxM(tail, {0, -0.14f, 0}, {0.07f, 0.28f, 0.07f}, Z3, rgb(60, 25, 70), M_FABRIC, 0, flash);
+        r.boxM(tail, {0, -0.3f, 0}, {0.05f, 0.08f, 0.05f}, Z3, trim, M_EMISSIVE, 2.5f, flash);
+    } else if (p.hero == Marcus) {
+        r.boxM(neck, {-0.01f, 0.22f, 0}, {0.27f, 0.21f, 0.27f}, Z3, st.helmet, M_METAL, 0, flash);
+        r.boxM(neck, {0.125f, 0.18f, 0}, {0.04f, 0.05f, 0.26f}, Z3, accent, M_EMISSIVE, 4.0f, flash);
+        r.boxM(neck, {0.1f, 0.08f, 0}, {0.06f, 0.08f, 0.2f}, Z3, rgb(70, 50, 34), M_SKIN, 0, flash); // beard
+        r.boxM(neck, {-0.01f, 0.34f, 0}, {0.04f, 0.05f, 0.18f}, Z3, accent, M_PAINT, 0, flash);
+    } else {
+        r.boxM(neck, {-0.01f, 0.21f, 0}, {0.26f, 0.2f, 0.26f}, Z3, st.helmet, M_METAL, 0, flash);
+        r.boxM(neck, {0.12f, 0.19f, 0}, {0.04f, 0.06f, 0.24f}, Z3, trim, M_EMISSIVE, 4.0f, flash);
+        r.boxM(neck, {-0.02f, 0.33f, 0}, {0.2f, 0.04f, 0.04f}, Z3, accent, M_PAINT, 0, flash);
+    }
+    // Arms; the weapon arm is the one nearer the camera.
+    int weapon = pose == 2 ? 1 : (pose == 3 ? 2 : (pose ? 1 : p.weapon));
     for (int side = -1; side <= 1; side += 2) {
         bool gunArm = (side > 0);
         float sh = side < 0 ? armA : armB, el = side < 0 ? elbowA : elbowB;
         if (gunArm && aiming) { sh = aimDeg; el = 0; }
-        if (gunArm && p.attackTime > 0 && p.weapon == 1) { sh = 95; el = 0; }
+        if (attackT >= 0 && weapon == 1) {
+            if (p.hero == Marcus && gunArm) { sh = 170 - 150 * std::fmin(1.0f, attackT * 1.6f); el = 10; }       // overhead smash
+            else if (p.hero == Kira) { float k = gunArm ? attackT : fmodf(attackT + 0.5f, 1.0f); sh = 140 - 120 * k; el = 20; } // alternating slashes
+            else if (gunArm) { sh = 95; el = 0; }
+        }
+        if (p.hero == Marcus && weapon == 1 && attackT < 0 && gunArm) { sh = 30; el = 60; } // hammer at rest on the shoulder
         Matrix upper = joint(chest, {0.0f, 0.31f, side * 0.24f}, {0, 0, sh});
         r.boxM(upper, {0, -0.04f, 0}, {0.17f, 0.12f, 0.17f}, Z3, armor, M_METAL, 0, flash);
         r.boxM(upper, {0, -0.14f, 0}, {0.12f, 0.27f, 0.12f}, Z3, suit, M_FABRIC, 0, flash);
         Matrix lower = joint(upper, {0, -0.27f, 0}, {0, 0, el});
         r.boxM(lower, {0, -0.12f, 0}, {0.12f, 0.24f, 0.12f}, Z3, armor, M_METAL, 0, flash);
         r.boxM(lower, {0, -0.27f, 0}, {0.1f, 0.08f, 0.1f}, Z3, rgb(30, 30, 36), M_PAINT, 0, flash);
-        if (gunArm) {
-            if (p.weapon == 2) {
+        // Kira's plasma blades sit on both forearms whatever weapon is out.
+        if (p.hero == Kira) {
+            float glow = attackT >= 0 && weapon == 1 ? 6.0f : 2.0f;
+            r.boxM(lower, {0.07f, -0.3f, 0}, {0.03f, 0.34f, 0.02f}, {0, 0, -8}, trim, M_EMISSIVE, glow, flash);
+        }
+        if (!gunArm) continue;
+        if (weapon == 2) {
+            if (p.hero == Kira) {
+                r.boxM(lower, {0.07f, -0.3f, 0.03f}, {0.1f, 0.16f, 0.07f}, Z3, rgb(40, 34, 50), M_METAL, 0, flash);
+                r.boxM(lower, {0.04f, -0.42f, 0.03f}, {0.05f, 0.14f, 0.05f}, Z3, rgb(130, 120, 150), M_METAL, 0, flash);
+            } else if (p.hero == Marcus) {
+                r.boxM(lower, {0.08f, -0.29f, 0}, {0.11f, 0.14f, 0.08f}, Z3, rgb(60, 45, 30), M_WOOD, 0, flash);
+                r.boxM(lower, {0.05f, -0.5f, 0}, {0.09f, 0.42f, 0.09f}, Z3, rgb(80, 84, 90), M_METAL, 0, flash);
+                r.boxM(lower, {0.05f, -0.5f, 0.05f}, {0.02f, 0.3f, 0.01f}, Z3, p.boost > 0 ? rgb(255, 60, 40) : trim, M_EMISSIVE, 2.5f, flash);
+            } else {
                 r.boxM(lower, {0.08f, -0.29f, 0}, {0.1f, 0.12f, 0.06f}, Z3, rgb(40, 40, 46), M_METAL, 0, flash);
                 r.boxM(lower, {0.05f, -0.42f, 0}, {0.07f, 0.26f, 0.07f}, Z3, rgb(150, 155, 165), M_METAL, 0, flash);
                 r.boxM(lower, {0.05f, -0.42f, 0.04f}, {0.02f, 0.2f, 0.01f}, Z3, p.boost > 0 ? rgb(255, 60, 40) : trim, M_EMISSIVE, 3, flash);
-                if (fx.muzzle > 0) {
-                    Vector3 mz = Vector3Transform({0.05f, -0.6f, 0}, lower);
-                    r.shape(MESH_SPHERE, MatrixIdentity(), mz, mul(V(0.35f, 0.35f, 0.35f), fx.muzzle), Z3, rgb(255, 220, 140), M_EMISSIVE, 8 * fx.muzzle);
-                    r.light(mz, 7, rgb(255, 200, 120), 4 * fx.muzzle);
-                }
-            } else if (p.weapon == 3 && !g.grenade.active && p.grenades > 0) {
-                r.shape(MESH_SPHERE, lower, {0.03f, -0.33f, 0}, {0.14f, 0.16f, 0.14f}, Z3, rgb(60, 80, 50), M_METAL, 0, flash);
-                r.shape(MESH_SPHERE, lower, {0.03f, -0.25f, 0}, {0.04f, 0.04f, 0.04f}, Z3, rgb(255, 60, 40), M_EMISSIVE, 3);
-            } else if (p.weapon == 1) {
+            }
+            if (fx.muzzle > 0 && !pose) {
+                Vector3 mz = Vector3Transform({0.05f, p.hero == Marcus ? -0.75f : -0.6f, 0}, lower);
+                float ms = p.hero == Marcus ? 0.5f : (p.hero == Kira ? 0.22f : 0.35f);
+                r.shape(MESH_SPHERE, MatrixIdentity(), mz, mul(V(ms, ms, ms), fx.muzzle), Z3, rgb(255, 220, 140), M_EMISSIVE, 8 * fx.muzzle);
+                r.light(mz, 7, rgb(255, 200, 120), 4 * fx.muzzle);
+            }
+        } else if (weapon == 3 && (pose || (!g.grenade.active && p.grenades > 0))) {
+            if (p.hero == Marcus) {
+                r.boxM(lower, {0.04f, -0.32f, 0}, {0.08f, 0.1f, 0.08f}, Z3, rgb(50, 50, 50), M_METAL, 0, flash);
+            } else {
+                Vector3 c = p.hero == Kira ? rgb(140, 220, 255) : rgb(60, 80, 50);
+                r.shape(MESH_SPHERE, lower, {0.03f, -0.33f, 0}, {0.14f, 0.16f, 0.14f}, Z3, c, p.hero == Kira ? M_EMISSIVE : M_METAL, p.hero == Kira ? 1.5f : 0, flash);
+                r.shape(MESH_SPHERE, lower, {0.03f, -0.25f, 0}, {0.04f, 0.04f, 0.04f}, Z3, p.hero == Kira ? rgb(255, 255, 255) : rgb(255, 60, 40), M_EMISSIVE, 3);
+            }
+        } else if (weapon == 1) {
+            if (p.hero == Marcus) {
+                // Shock hammer
+                r.boxM(lower, {0.0f, -0.48f, 0}, {0.06f, 0.6f, 0.06f}, Z3, rgb(90, 70, 50), M_WOOD, 0, flash);
+                r.boxM(lower, {0.0f, -0.8f, 0}, {0.26f, 0.18f, 0.22f}, Z3, rgb(80, 84, 92), M_METAL, 0, flash);
+                float glow = attackT >= 0 ? 6.0f : 1.5f;
+                r.boxM(lower, {0.0f, -0.8f, 0.115f}, {0.2f, 0.04f, 0.01f}, Z3, trim, M_EMISSIVE, glow, flash);
+                r.boxM(lower, {0.0f, -0.8f, -0.115f}, {0.2f, 0.04f, 0.01f}, Z3, trim, M_EMISSIVE, glow, flash);
+                if (attackT >= 0 && !pose) r.light(Vector3Transform({0, -0.8f, 0}, lower), 5, rgb(255, 160, 60), 2.5f);
+            } else if (p.hero == Quinn) {
                 r.boxM(lower, {0.0f, -0.32f, 0}, {0.05f, 0.18f, 0.05f}, Z3, rgb(170, 175, 185), M_METAL, 0, flash);
-                if (p.attackTime > 0) {
+                if (attackT >= 0) {
                     // Laser whip: a glowing arc that lashes out and retracts
-                    float t = 1.0f - p.attackTime / 0.19f;
+                    float t = attackT;
                     float ext = sinf(std::fmin(1.0f, t * 1.4f) * PI) * 2.2f + 0.2f;
                     Vector3 start = Vector3Transform({0, -0.42f, 0}, lower);
                     Vector3 prev = start;
+                    float dir = showcase ? 1.0f : float(p.facing);
                     for (int k = 1; k <= 14; k++) {
                         float u = k / 14.0f;
-                        Vector3 pt = {start.x + p.facing * ext * u, start.y + sinf(u * PI) * 0.35f * (1 - t) - u * 0.15f, 0.2f};
+                        Vector3 pt = {start.x + dir * ext * u, start.y + sinf(u * PI) * 0.35f * (1 - t) - u * 0.15f, start.z + (showcase ? 0 : 0.2f)};
                         Vector3 mid = Vector3Scale(Vector3Add(prev, pt), 0.5f);
                         Vector3 d = Vector3Subtract(pt, prev);
                         float len = Vector3Length(d);
@@ -852,8 +1013,19 @@ static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time)
             }
         }
     }
+    // Plasma blade slash arc
+    if (p.hero == Kira && attackT >= 0 && weapon == 1 && !pose) {
+        float t = attackT;
+        Vector3 c = {x + p.facing * 0.55f, y + 0.85f, 0.25f};
+        for (int k = 0; k < 9; k++) {
+            float a = (-70 + 140 * (k / 8.0f)) * DEG2RAD * (0.5f + t);
+            Vector3 pt = {c.x + p.facing * cosf(a) * 0.75f, c.y + sinf(a) * 0.75f, c.z};
+            r.shape(MESH_SPHERE, MatrixIdentity(), pt, {0.09f, 0.09f, 0.09f}, Z3, trim, M_EMISSIVE, 5 * (1 - t));
+        }
+        r.light(c, 4, trim, 2);
+    }
     // Shield bubble from the health pickup
-    if (p.shield > 0) {
+    if (p.shield > 0 && !pose) {
         float a = std::fmin(1.0f, p.shield) * (0.6f + 0.4f * sinf(time * 8));
         for (int k = 0; k < 10; k++) {
             float ang = time * 2 + k * 0.628f;
@@ -861,15 +1033,14 @@ static void drawQuinn(Renderer& r, const Game& g, const FxState& fx, float time)
         }
         r.light({x, y + 0.8f, 0.5f}, 4, rgb(80, 255, 170), 1.2f * a);
     }
-    r.light({x + p.facing * 0.3f, y + 1.3f, 1.0f}, 3.0f, rgb(60, 220, 255), 0.5f);
+    if (!pose) r.light({x + p.facing * 0.3f, y + 1.3f, 1.0f}, 3.0f, trim, 0.5f);
 }
-
 
 static void drawEnemy(Renderer& r, const Game& g, const Enemy& e, float time) {
     (void)g;
     Rect rc = enemyRect(e);
     float x = WX(rc.x + rc.w / 2), y = WY(rc.y + rc.h);
-    float fl = e.flash > 0 ? 1.0f : 0.0f;
+    float fl = e.flash > 0 ? 1.0f : (e.frozen > 0 ? 0.35f : 0.0f);
     float t = e.timer;
     Matrix root = facingRoot(x, y, e.dir);
     switch (e.kind) {
@@ -1005,6 +1176,79 @@ static void drawEnemy(Renderer& r, const Game& g, const Enemy& e, float time) {
         r.boxM(body, {0, 0.26f, 0}, {0.34f, 0.18f, 0.03f}, {0, 0, -20}, rgb(90, 200, 230), M_EMISSIVE, 0.8f, fl);
         break;
     }
+    case Brute: {
+        // Hulking dock worker swollen with gel, glowing veins, huge fists.
+        Vector3 hide = rgb(66, 80, 58), gel = rgb(120, 255, 90), cloth = rgb(60, 50, 38);
+        bool walk = std::fabs(e.vx) > 1;
+        float sp = e.charge > 0 ? 16.0f : 6.0f;
+        float s = walk ? sinf(time * sp + e.x * 0.05f) : 0;
+        Matrix hips = joint(root, {0, 0.62f, 0}, {0, 0, e.charge > 0 ? -18.0f : -6.0f});
+        for (int side = -1; side <= 1; side += 2) {
+            Matrix leg = joint(hips, {0, 0, side * 0.2f}, {0, 0, s * 28 * side});
+            r.boxM(leg, {0, -0.3f, 0}, {0.24f, 0.6f, 0.24f}, Z3, cloth, M_FABRIC, 0, fl);
+            r.boxM(leg, {0.04f, -0.6f, 0}, {0.34f, 0.12f, 0.26f}, Z3, rgb(40, 36, 32), M_PAINT, 0, fl);
+        }
+        r.boxM(hips, {0, 0.45f, 0}, {0.62f, 0.7f, 0.72f}, {0, 0, -10}, hide, M_SKIN, 0, fl);
+        r.boxM(hips, {0.22f, 0.5f, 0}, {0.22f, 0.5f, 0.6f}, Z3, hide, M_SKIN, 0, fl);
+        for (int k = 0; k < 5; k++)
+            r.boxM(hips, {0.33f - k * 0.03f, 0.3f + k * 0.12f, -0.2f + k * 0.1f}, {0.02f, 0.18f, 0.03f}, {0, 0, 20.0f * k}, gel, M_EMISSIVE, 3.0f + sinf(time * 5 + k) * 1.5f, fl);
+        Matrix head = joint(hips, {0.28f, 0.86f, 0}, Z3);
+        r.boxM(head, {0, 0, 0}, {0.26f, 0.24f, 0.26f}, Z3, hide, M_SKIN, 0, fl);
+        r.boxM(head, {0.13f, 0.03f, 0.06f}, {0.02f, 0.05f, 0.05f}, Z3, gel, M_EMISSIVE, 6, fl);
+        r.boxM(head, {0.13f, 0.03f, -0.06f}, {0.02f, 0.05f, 0.05f}, Z3, gel, M_EMISSIVE, 6, fl);
+        r.boxM(head, {0.0f, 0.14f, 0}, {0.3f, 0.06f, 0.3f}, Z3, rgb(230, 180, 40), M_PAINT, 0, fl); // hard hat
+        for (int side = -1; side <= 1; side += 2) {
+            float swing = e.charge > 0 ? 70.0f : 20 + s * 25 * side;
+            Matrix arm = joint(hips, {0.1f, 0.72f, side * 0.42f}, {0, 0, swing});
+            r.boxM(arm, {0, -0.25f, 0}, {0.22f, 0.5f, 0.22f}, Z3, hide, M_SKIN, 0, fl);
+            r.boxM(arm, {0, -0.58f, 0}, {0.32f, 0.26f, 0.32f}, Z3, rgb(58, 70, 50), M_SKIN, 0, fl);
+            r.boxM(arm, {0.12f, -0.58f, 0}, {0.1f, 0.2f, 0.2f}, Z3, gel, M_EMISSIVE, 1.5f, fl);
+        }
+        r.light({x, y + 1.2f, 0.6f}, 3.5f, gel, 0.7f);
+        break;
+    }
+    case Drone: {
+        // Syndicate sentry drone: armoured disc, four rotors, red targeting eye.
+        float bob = sinf(time * 4 + e.x) * 0.05f;
+        Matrix body = joint(root, {0, 0.32f + bob, 0}, {0, 0, sinf(time * 2 + e.x) * 6});
+        r.shape(MESH_CYLINDER, body, Z3, {0.75f, 0.18f, 0.75f}, Z3, rgb(60, 64, 72), M_METAL, 0, fl);
+        r.shape(MESH_SPHERE, body, {0, 0.08f, 0}, {0.45f, 0.24f, 0.45f}, Z3, rgb(36, 38, 44), M_METAL, 0, fl);
+        r.shape(MESH_SPHERE, body, {0.3f, -0.02f, 0}, {0.16f, 0.16f, 0.16f}, Z3, rgb(255, 50, 40), M_EMISSIVE, 2 + std::fmax(0.0f, e.timer - 2.0f) * 12, fl);
+        for (int k = 0; k < 4; k++) {
+            float a = k * 90.0f + 45;
+            Matrix arm = joint(body, {0, 0.02f, 0}, {0, a, 0});
+            r.boxM(arm, {0.48f, 0, 0}, {0.36f, 0.04f, 0.05f}, Z3, rgb(80, 84, 92), M_METAL, 0, fl);
+            Matrix rotor = joint(arm, {0.66f, 0.07f, 0}, {0, time * 2400 + k * 40, 0});
+            r.boxM(rotor, Z3, {0.36f, 0.01f, 0.05f}, Z3, rgb(200, 200, 210), M_EMISSIVE, 0.6f, fl);
+        }
+        r.light({x + 0.3f, y + 0.3f, 0.6f}, 3, rgb(255, 50, 40), 0.8f);
+        break;
+    }
+    case Spitter: {
+        // Carnivorous plant swollen with gel: stalk, leafy base and a snapping pod.
+        float pulse = std::fmax(0.0f, e.timer - 2.2f) / 0.8f;
+        float sway = sinf(time * 2 + e.x) * 8 - pulse * 25;
+        for (int k = 0; k < 6; k++)
+            r.boxM(root, {0.15f * cosf(k * 1.05f), 0.06f, 0.15f * sinf(k * 1.05f)}, {0.5f, 0.04f, 0.16f}, {0, k * 60.0f, 18}, rgb(50, 120, 40), M_LEAVES, 0, fl);
+        Matrix stalk = joint(root, {0, 0.05f, 0}, {0, 0, sway});
+        r.boxM(stalk, {0, 0.32f, 0}, {0.12f, 0.64f, 0.12f}, Z3, rgb(70, 110, 40), M_LEAVES, 0, fl);
+        Matrix pod = joint(stalk, {0, 0.66f, 0}, {0, 0, -40 + pulse * 30});
+        r.shape(MESH_SPHERE, pod, {0.12f, 0.06f, 0}, {0.48f, 0.34f, 0.4f}, Z3, rgb(120, 40, 70), M_SKIN, 0, fl);
+        r.shape(MESH_SPHERE, pod, {0.3f, 0.06f, 0}, {0.18f, 0.18f, 0.24f}, Z3, rgb(190, 255, 70), M_EMISSIVE, 2 + pulse * 6, fl);
+        for (int k = 0; k < 5; k++)
+            r.shape(MESH_CONE, pod, {0.28f, 0.2f, -0.14f + k * 0.07f}, {0.03f, 0.08f, 0.03f}, {0, 0, -30}, rgb(240, 240, 220), M_PAINT, 0, fl);
+        r.light({x, y + 0.8f, 0.5f}, 3, rgb(190, 255, 70), 0.5f + pulse);
+        break;
+    }
+    }
+    if (e.frozen > 0) {
+        // Ice crust while frozen by a cryo grenade
+        Rect rc2 = enemyRect(e);
+        float w = WX(rc2.w) + 0.2f, h = WY(0) - WY(rc2.h) + 0.15f;
+        for (int k = 0; k < 7; k++)
+            r.shape(MESH_GEM, MatrixIdentity(), {x - w / 2 + hf(k, e.kind) * w, y + hf(k + 9, e.kind) * h, (hf(k + 3, e.kind) - 0.5f) * 0.5f},
+                    {0.22f, 0.32f, 0.22f}, {hf(k, 4) * 90, hf(k, 5) * 90, 0}, rgb(170, 225, 255), M_EMISSIVE, 0.9f + 0.3f * std::fmin(1.0f, e.frozen));
+        r.light({x, y + h / 2, 0.6f}, 3, rgb(150, 220, 255), 0.8f);
     }
 }
 
@@ -1050,31 +1294,96 @@ void drawScene(Renderer& r, const Game& g, FxState& fx, float time, float camX, 
         drawEnemy(r, g, e, time);
     }
     for (const auto& p : g.pickups) if (p.active && std::fabs(WX(p.x) - camX) < 20) drawPickup(r, p, time);
-    if (g.bullet.active) {
-        Vector3 b = {WX(g.bullet.x + 4), WY(g.bullet.y + 2), 0.1f};
-        float ang = atan2f(-g.bullet.vy, g.bullet.vx) * RAD2DEG;
-        Vector3 col = g.p.boost > 0 ? rgb(255, 80, 50) : rgb(255, 220, 120);
-        r.draw(MESH_CUBE, trs(b, {0, 0, ang}, {0.42f, 0.07f, 0.07f}), col, M_EMISSIVE, 8, 0, false);
-        r.light(b, 4, col, 2.0f);
+    {
+        int hero = g.p.hero;
+        Vector3 col = g.p.boost > 0 ? rgb(255, 80, 50) : (hero == Kira ? rgb(255, 90, 220) : (hero == Marcus ? rgb(255, 170, 80) : rgb(255, 220, 120)));
+        int lit = 0;
+        for (const auto& bl : g.bullets) {
+            if (!bl.active) continue;
+            Vector3 b = {WX(bl.x + 4), WY(bl.y + 2), 0.1f};
+            float ang = atan2f(-bl.vy, bl.vx) * RAD2DEG;
+            Vector3 sz = hero == Quinn ? V(0.42f, 0.07f, 0.07f) : (hero == Kira ? V(0.26f, 0.05f, 0.05f) : V(0.14f, 0.08f, 0.08f));
+            r.draw(MESH_CUBE, trs(b, {0, 0, ang}, sz), col, M_EMISSIVE, 8, 0, false);
+            if (lit++ < 3) r.light(b, 3.5f, col, 1.6f);
+        }
     }
     if (g.grenade.active) {
         Vector3 b = {WX(g.grenade.x + 6), WY(g.grenade.y + 6), 0};
-        r.shape(MESH_SPHERE, MatrixIdentity(), b, {0.3f, 0.34f, 0.3f}, {0, 0, time * 600}, rgb(60, 80, 50), M_METAL);
-        float blink = fmodf(time, 0.2f) < 0.1f ? 6.0f : 1.0f;
-        r.shape(MESH_SPHERE, MatrixIdentity(), Vector3Add(b, {0, 0.18f, 0.05f}), {0.08f, 0.08f, 0.08f}, Z3, rgb(255, 50, 30), M_EMISSIVE, blink);
-        r.light(b, 3, rgb(255, 60, 30), blink * 0.3f);
+        if (g.p.hero == Marcus) {
+            float ang = atan2f(-g.grenade.vy, g.grenade.vx) * RAD2DEG;
+            Matrix m = trs(b, {0, 0, ang - 90}, {1, 1, 1});
+            r.shape(MESH_CYLINDER, m, Z3, {0.16f, 0.55f, 0.16f}, Z3, rgb(80, 86, 70), M_METAL);
+            r.shape(MESH_CONE, m, {0, 0.36f, 0}, {0.16f, 0.18f, 0.16f}, Z3, rgb(200, 60, 40), M_PAINT);
+            r.shape(MESH_SPHERE, m, {0, -0.34f, 0}, {0.2f, 0.3f, 0.2f}, Z3, rgb(255, 170, 70), M_EMISSIVE, 6);
+            r.light(b, 5, rgb(255, 150, 60), 2.5f);
+        } else if (g.p.hero == Kira) {
+            r.shape(MESH_GEM, MatrixIdentity(), b, {0.3f, 0.3f, 0.3f}, {0, time * 400, time * 300}, rgb(150, 225, 255), M_EMISSIVE, 2.5f);
+            r.light(b, 3.5f, rgb(140, 220, 255), 1.4f);
+        } else {
+            r.shape(MESH_SPHERE, MatrixIdentity(), b, {0.3f, 0.34f, 0.3f}, {0, 0, time * 600}, rgb(60, 80, 50), M_METAL);
+            float blink = fmodf(time, 0.2f) < 0.1f ? 6.0f : 1.0f;
+            r.shape(MESH_SPHERE, MatrixIdentity(), Vector3Add(b, {0, 0.18f, 0.05f}), {0.08f, 0.08f, 0.08f}, Z3, rgb(255, 50, 30), M_EMISSIVE, blink);
+            r.light(b, 3, rgb(255, 60, 30), blink * 0.3f);
+        }
     }
     for (const auto& bolt : g.bolts)
         if (bolt.active) {
             Vector3 b = {WX(bolt.x + 7), WY(bolt.y + 4), 0};
-            r.shape(MESH_SPHERE, MatrixIdentity(), b, {0.4f, 0.2f, 0.2f}, Z3, rgb(140, 255, 110), M_EMISSIVE, 6);
-            r.light(b, 4, rgb(120, 255, 100), 1.6f);
+            if (bolt.gravity > 0) { // spitter gel blob
+                r.shape(MESH_SPHERE, MatrixIdentity(), b, {0.32f, 0.32f, 0.32f}, Z3, rgb(190, 255, 70), M_EMISSIVE, 3);
+                r.light(b, 3, rgb(190, 255, 70), 1.2f);
+            } else {
+                Vector3 c = bolt.vy != 0 ? rgb(255, 70, 60) : rgb(140, 255, 110);
+                float ang = atan2f(-bolt.vy, bolt.vx) * RAD2DEG;
+                r.shape(MESH_SPHERE, MatrixIdentity(), b, {0.4f, 0.2f, 0.2f}, {0, 0, ang}, c, M_EMISSIVE, 6);
+                r.light(b, 4, c, 1.6f);
+            }
         }
     if (g.explosion > 0) {
         float k = g.explosion / 0.3f;
-        Vector3 c = {WX(g.explosionX + 6), WY(g.explosionY + 6), 0};
-        r.shape(MESH_SPHERE, MatrixIdentity(), c, mul(V(1, 1, 1), 7.5f * (1 - k) + 0.5f), Z3, rgb(255, 150, 60), M_EMISSIVE, 6 * k);
-        r.light(c, 14, rgb(255, 150, 70), 6 * k);
+        Vector3 c = {WX(g.explosionX), WY(g.explosionY), 0};
+        float size = g.explosionRadius / 150.0f * 7.5f;
+        bool cryo = g.p.hero == Kira;
+        bool slam = g.p.hero == Marcus && g.p.specialTimer > HEROES[Marcus].specialCooldown - 0.35f;
+        Vector3 ec = cryo ? rgb(150, 225, 255) : rgb(255, 150, 60);
+        if (slam) {
+            // Ground shockwave ring
+            for (int k2 = 0; k2 < 24; k2++) {
+                float a = k2 / 24.0f * 2 * PI, rad = (1 - k) * WX(g.explosionRadius);
+                r.shape(MESH_GEM, MatrixIdentity(), {c.x + cosf(a) * rad, c.y + 0.15f, sinf(a) * rad * 0.6f}, {0.25f, 0.25f, 0.25f}, Z3, ec, M_EMISSIVE, 6 * k);
+            }
+        } else {
+            r.shape(MESH_SPHERE, MatrixIdentity(), c, mul(V(1, 1, 1), size * (1 - k) + 0.5f), Z3, ec, M_EMISSIVE, 6 * k);
+        }
+        r.light(c, 14, ec, 6 * k);
     }
-    if (showPlayer && g.mode != GameOver) drawQuinn(r, g, fx, time);
+    if (showPlayer && g.mode != GameOver) drawHero(r, g, fx, time);
+}
+
+// ---------------------------------------------------------------------------
+// Character gallery models
+// ---------------------------------------------------------------------------
+void drawHeroShowcase(Renderer& r, int hero, float time, float yaw, int pose) {
+    static Game g;
+    static FxState fx;
+    g.p = Player();
+    g.p.hero = hero; g.p.x = -14; g.p.y = SCREEN_H - 54; g.p.grounded = true; g.p.facing = 1;
+    g.p.weapon = pose == 3 ? 2 : 1;
+    showcase = true; showcaseYaw = yaw;
+    drawHero(r, g, fx, time, pose);
+    showcase = false;
+}
+
+void drawEnemyShowcase(Renderer& r, int kind, float time, float yaw) {
+    static Game g;
+    Enemy e;
+    e.kind = kind; e.active = true; e.grounded = true; e.dir = 1;
+    Rect rc = enemyRect(e);
+    e.x = -rc.w / 2; e.y = SCREEN_H - rc.h;
+    e.timer = fmodf(time, 2.5f); e.vx = kind == Brute || kind == Warrior ? 40.0f : 0.0f;
+    if (kind == Fish) { e.timer = 0.45f; }
+    g.p.x = 2000; // keep warriors out of attack stance
+    showcase = true; showcaseYaw = yaw;
+    drawEnemy(r, g, e, time);
+    showcase = false;
 }
