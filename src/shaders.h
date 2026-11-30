@@ -25,6 +25,10 @@ void main() {
     vec3 p = vertexPosition;
     vec4 wp = matModel * vec4(p, 1.0);
     vec3 n = normalize(vec3(matNormal * vec4(vertexNormal, 0.0)));
+    if (matId == 19) { // lava: slow heavy swell
+        float w = sin(wp.x * 0.4 + time * 0.6) * 0.08 + sin(wp.z * 0.5 - time * 0.45) * 0.06;
+        p.y += w; wp.y += w;
+    }
     if (matId == 8) { // water: rolling waves (water meshes use translation-only transforms)
         float w = sin(wp.x * 0.55 + time * 1.3) * 0.10 + sin(wp.z * 0.8 - time * 1.7) * 0.07
                 + sin((wp.x + wp.z) * 1.9 + time * 2.6) * 0.025;
@@ -202,6 +206,41 @@ void main() {
         float st = step(0.5, fract((fragPos.x + fragPos.y) * 1.6));
         base = mix(vec3(0.95, 0.72, 0.05), vec3(0.04), st) * (0.85 + 0.15 * noise(pp * 12.0));
         rough = 0.6;
+    } else if (matId == 17) { // conveyor belt: moving ridges; emissive carries the direction
+        float dir = emissive;
+        float stripes = step(0.5, fract(fragPos.x * 2.5 - time * 2.75 * dir));
+        base = mix(vec3(0.07), vec3(0.16), stripes) * (abs(n.y) > 0.5 ? 1.0 : 0.6);
+        emit = vec3(1.0, 0.55, 0.1) * step(0.96, fract(fragPos.x * 2.5 - time * 2.75 * dir)) * step(0.5, n.y) * 0.8;
+        rough = 0.5; metal = 0.4;
+    } else if (matId == 18) { // ice: pale blue, glossy, with cracks
+        float g = fbm(pp * 2.5);
+        float crack = smoothstep(0.03, 0.0, abs(fbm(pp * 4.0 + 3.0) - 0.5));
+        base = mix(vec3(0.62, 0.8, 0.92), vec3(0.85, 0.94, 1.0), g) * (1.0 - crack * 0.35);
+        vec3 v0 = normalize(viewPos - fragPos);
+        emit = vec3(0.25, 0.45, 0.6) * pow(1.0 - max(dot(n, v0), 0.0), 2.0) * 0.5;
+        rough = 0.12; metal = 0.1;
+    } else if (matId == 19) { // lava: flowing molten rock with dark crust
+        vec2 q = fragPos.xz * 0.6 + vec2(time * 0.08, time * 0.05);
+        float heat = fbm(q + fbm(q * 1.7 - time * 0.1));
+        float crust = smoothstep(0.55, 0.75, heat);
+        vec3 molten = mix(vec3(1.0, 0.25, 0.02), vec3(1.0, 0.75, 0.2), smoothstep(0.2, 0.5, heat));
+        vec3 col = mix(molten * 2.2, vec3(0.08, 0.04, 0.03), crust);
+        float dist = length(viewPos - fragPos);
+        float fog = 1.0 - exp(-pow(dist * fogDensity, 1.6));
+        finalColor = vec4(mix(col, fogColor, fog * 0.6), 1.0);
+        return;
+    } else if (matId == 20) { // rock dusted with snow on upward faces
+        float g = fbm(pp * 1.7);
+        base *= 0.7 + 0.35 * g;
+        float snow = smoothstep(0.25, 0.7, n.y) * smoothstep(0.2, 0.55, fbm(pp * 2.5 + 4.0) + 0.3);
+        base = mix(base, vec3(0.92, 0.95, 1.0) * (0.9 + 0.1 * noise(pp * 12.0)), snow);
+        rough = mix(0.95, 0.5, snow);
+    } else if (matId == 21) { // basalt with glowing magma veins
+        float g = fbm(pp * 1.9);
+        base *= 0.65 + 0.35 * g;
+        float vein = smoothstep(0.012, 0.0, abs(fbm(pp * 0.8 + 7.0) - 0.5)) * smoothstep(0.45, 0.7, fbm(pp * 0.5 + 2.0));
+        emit = vec3(1.0, 0.35, 0.05) * vein * (0.6 + 0.4 * sin(time * 2.0 + fragPos.x)) * 1.2;
+        rough = 0.9;
     } else if (matId == 12) { // pure emissive
         finalColor = vec4(base * emissive, 1.0);
         return;
@@ -251,7 +290,7 @@ void main() {
     }
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     col += rim * (skyAmb * 0.5 + sunColor * 0.15) * ao * 0.6;
-    col += emit + base * emissive;
+    col += emit + (matId == 17 ? vec3(0.0) : base * emissive);
     col = mix(col, vec3(1.6), flash);
 
     float dist = length(viewPos - fragPos);
