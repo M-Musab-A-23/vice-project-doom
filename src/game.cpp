@@ -1,4 +1,5 @@
 #include "game.h"
+#include <algorithm>
 #include <cmath>
 
 float clampValue(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
@@ -9,9 +10,54 @@ bool overlaps(Rect a, Rect b) {
 
 Rect playerRect(const Player& p) { return {p.x, p.y, 28, p.crouch ? 30.0f : 54.0f}; }
 
+// ---------------------------------------------------------------------------
+// Heroes and enemies
+// ---------------------------------------------------------------------------
+const HeroDef HEROES[HERO_COUNT] = {
+    // Quinn Hart: balanced all-rounder. One heavy Magnum round in flight at a time.
+    {"QUINN HART", "THE GHOST OF VICE", 100, 235, 510, 0.0f, false,
+     "LASER WHIP", 30, 0.19f, 0.29f, 84, 42,
+     "MAGNUM", 25, 10, 1, 1, 660, 0.0f, 2.0f, 0.25f,
+     "FRAG GRENADES", 60, 3, 150, 390, 180, 900, 1.15f, 0.0f, false,
+     "CHRONO BURST", 15.0f},
+    // Kira Vale: fast and agile. Rapid blades, twin SMGs, freezing grenades, built-in double jump.
+    {"KIRA VALE", "THE RUNNER", 80, 285, 540, 0.0f, true,
+     "PLASMA BLADES", 18, 0.12f, 0.16f, 62, 40,
+     "TWIN SMGS", 9, 40, 1, 4, 760, 0.06f, 1.4f, 0.09f,
+     "CRYO GRENADES", 25, 4, 130, 420, 160, 900, 1.0f, 3.0f, false,
+     "PHASE DASH", 4.0f},
+    // Marcus "Anvil" Brody: slow, armoured powerhouse with a hammer, shotgun and rockets.
+    {"MARCUS BRODY", "THE ANVIL", 160, 190, 470, 0.3f, false,
+     "SHOCK HAMMER", 50, 0.26f, 0.55f, 100, 54,
+     "SCATTER SHOTGUN", 12, 10, 5, 5, 620, 0.16f, 0.36f, 0.6f,
+     "ROCKET LAUNCHER", 90, 3, 170, 720, 0, 0, 2.5f, 0.0f, true,
+     "SEISMIC SLAM", 10.0f},
+};
+
+const EnemyDef ENEMIES[ENEMY_KINDS] = {
+    {"SPIKED CRAWLER", 40, 12, 50, 32, 24},
+    {"BLUE JUMPER", 30, 12, 75, 32, 40},
+    {"GEL HORNET", 20, 10, 75, 32, 40},
+    {"GEL LEOPARD", 50, 14, 100, 46, 30},
+    {"GEL TROOPER", 60, 12, 100, 32, 40},
+    {"BOUND WARRIOR", 90, 20, 125, 32, 40},
+    {"LEAPING PIRANHA", 40, 12, 100, 32, 40},
+    {"GEL BRUTE", 160, 25, 200, 44, 60},
+    {"SENTRY DRONE", 35, 8, 120, 34, 26},
+    {"GEL SPITTER", 60, 10, 110, 34, 40},
+};
+
+const HeroDef& heroOf(const Player& p) { return HEROES[p.hero < 0 || p.hero >= HERO_COUNT ? 0 : p.hero]; }
+
 Rect enemyRect(const Enemy& e) {
-    float h = (e.kind == Crawler ? 24 : (e.kind == Leopard ? 30 : 40));
-    return {e.x, e.y, e.kind == Leopard ? 46.0f : 32.0f, h};
+    const EnemyDef& d = ENEMIES[e.kind < 0 || e.kind >= ENEMY_KINDS ? 0 : e.kind];
+    return {e.x, e.y, d.w, d.h};
+}
+
+int activeBullets(const Game& g) {
+    int n = 0;
+    for (const auto& b : g.bullets) n += b.active ? 1 : 0;
+    return n;
 }
 
 unsigned randomNumber(Game& g) { g.seed = g.seed * 1664525u + 1013904223u; return g.seed >> 8; }
@@ -118,20 +164,27 @@ static bool groundUnder(const Game& g, float x, float w) {
 }
 
 void loadLevel(Game& g, int level) {
-    int lives = g.p.lives, hp = g.p.hp, reserve = g.p.reserve;
+    int lives = g.p.lives, hp = g.p.hp, reserve = g.p.reserve, hero = g.p.hero;
     g.level = level; g.screens = level == 0 ? 4 : (level == 1 ? 5 : 6);
-    g.p = Player(); g.p.lives = lives; g.p.hp = hp; g.p.reserve = reserve;
+    g.p = Player(); g.p.lives = lives; g.p.hp = hp; g.p.reserve = reserve; g.p.hero = hero;
+    const HeroDef& h = heroOf(g.p);
+    g.p.ammo = h.gunAmmo; g.p.grenades = h.bombCount;
     g.elapsed = 0; g.healthClock = 0; g.spawnClock = 0; g.kills = 0; g.vineCount = 0; g.explosion = 0;
-    g.lastJump = g.lastAttack = g.lastGrab = false;
-    g.bullet = Projectile(); g.grenade = Projectile();
+    g.lastJump = g.lastAttack = g.lastGrab = g.lastSpecial = false;
+    for (auto& b : g.bullets) b = Projectile();
+    g.grenade = Projectile();
     for (auto& b : g.bolts) b = Projectile();
     for (auto& p : g.pickups) p = Pickup();
     for (auto& e : g.enemies) e = Enemy();
     buildMap(g);
-    const int counts[3][7] = {{4, 5, 6, 0, 0, 0, 0}, {0, 0, 0, 10, 4, 8, 0}, {0, 5, 7, 10, 0, 8, 10}};
+    // Enemy roster per stage: crawler, jumper, insect, leopard, shooter, warrior, fish, brute, drone, spitter
+    const int counts[3][ENEMY_KINDS] = {
+        {4, 5, 6, 0, 0, 0, 0, 2, 2, 0},
+        {0, 0, 0, 10, 4, 8, 0, 2, 4, 0},
+        {0, 5, 7, 10, 0, 8, 10, 2, 2, 5}};
     int order[MAX_ENEMIES], count = 0;
-    for (int k = 0; k < 7; k++) for (int n = 0; n < counts[level][k]; n++) order[count++] = k;
-    // Fisher-Yates shuffles spawn types while preserving the required totals.
+    for (int k = 0; k < ENEMY_KINDS; k++) for (int n = 0; n < counts[level][k] && count < MAX_ENEMIES; n++) order[count++] = k;
+    // Fisher-Yates shuffles spawn order while preserving the per-stage totals.
     for (int i = count - 1; i > 0; i--) { int j = randomNumber(g) % (i + 1); int t = order[i]; order[i] = order[j]; order[j] = t; }
     g.enemyCount = count;
     const int waterScreens[] = {0, 2, 4};
@@ -149,6 +202,8 @@ void loadLevel(Game& g, int level) {
             fishPlaced++;
         } else if (e.kind == Insect) {
             e.y = 350 + float(i % 3) * 45;
+        } else if (e.kind == Drone) {
+            e.y = 240 + float(i % 3) * 50;
         } else {
             Rect r = enemyRect(e);
             // Slide a walker right (wrapping within its screen) until it stands on floor.
@@ -161,13 +216,16 @@ void loadLevel(Game& g, int level) {
             // Raise a spawn out of solid platforms.
             while (blocked(g, enemyRect(e)) && e.y > 80) e.y -= TILE;
         }
-        e.homeX = e.x; e.homeY = e.y; e.hp = e.kind == Warrior ? 30 : 10;
+        e.homeX = e.x; e.homeY = e.y; e.hp = ENEMIES[e.kind].hp;
         e.timer = float(i % 4) * 0.35f; e.dir = -1;
     }
 }
 
-void newGame(Game& g, unsigned seed) {
-    g = Game(); g.seed = seed ? seed : 1; loadLevel(g, 0); g.mode = Playing;
+void newGame(Game& g, unsigned seed, int hero) {
+    g = Game(); g.seed = seed ? seed : 1;
+    g.p.hero = hero < 0 || hero >= HERO_COUNT ? Quinn : hero;
+    g.p.hp = heroOf(g.p).maxHp;
+    loadLevel(g, 0); g.mode = Playing;
 }
 
 static void loseLife(Game& g) {
@@ -175,13 +233,16 @@ static void loseLife(Game& g) {
     if (g.p.lives <= 0) { g.mode = GameOver; return; }
     int screen = currentScreen(g);
     g.p.x = float(screen * SCREEN_W + 60); g.p.y = 480; g.p.vx = g.p.vy = 0;
-    g.p.hp = 100 + g.p.reserve; g.p.reserve = 0; g.p.hurt = 2;
-    g.p.vine = -1; g.p.crouch = false; g.p.climbing = false;
-    g.bullet.active = g.grenade.active = false;
+    g.p.hp = heroOf(g.p).maxHp + g.p.reserve; g.p.reserve = 0; g.p.hurt = 2;
+    g.p.vine = -1; g.p.crouch = false; g.p.climbing = false; g.p.dash = 0;
+    for (auto& b : g.bullets) b.active = false;
+    g.grenade.active = false;
 }
 
 void damagePlayer(Game& g, int damage) {
-    if (g.p.hurt > 0 || g.mode != Playing) return;
+    if (g.p.hurt > 0 || g.p.dash > 0 || g.mode != Playing) return;
+    float armor = heroOf(g.p).armor;
+    if (armor > 0) damage = std::max(1, int(damage * (1.0f - armor) + 0.5f));
     if (g.p.shield > 0) damage = (damage + 3) / 4;
     g.p.hp -= damage; g.p.hurt = 1.0f; g.hitSerial++;
     if (!g.p.climbing && g.p.vine < 0) g.p.vy = -180;
@@ -190,8 +251,9 @@ void damagePlayer(Game& g, int damage) {
 
 void collectPickup(Game& g, int kind) {
     Player& p = g.p; g.pickupSerial++; g.lastPickupKind = kind;
-    if (kind == Health) { p.hp += 100; p.reserve = int(clampValue(float(p.hp - 100), 0, 200)); p.shield = 4; }
-    if (kind == Ammo) { p.ammo += 5; p.grenades += 1; }
+    const HeroDef& h = heroOf(p);
+    if (kind == Health) { p.hp += 100; p.reserve = int(clampValue(float(p.hp - h.maxHp), 0, 200)); p.shield = 4; }
+    if (kind == Ammo) { p.ammo += std::max(2, h.gunAmmo / 2); p.grenades += 1; }
     if (kind == DamageBoost) p.boost = 8;
     if (kind == SlowTime) p.slow = 7;
     if (kind == DoubleJump) p.doubleJump = true;
@@ -202,8 +264,8 @@ void hitEnemy(Game& g, int i, int damage) {
     e.hp -= damage; e.flash = .12f; g.hitSerial++;
     if (e.hp > 0) return;
     e.active = false; g.kills++;
-    const int points[] = {50, 75, 75, 100, 100, 125, 100}; g.score += points[e.kind];
-    if (e.kind == Crawler) addPickup(g, e.x, e.y, int(randomNumber(g) % 2) ? Ammo : DamageBoost, 14);
+    g.score += ENEMIES[e.kind].points;
+    if (e.kind == Crawler || e.kind == Brute) addPickup(g, e.x, e.y + enemyRect(e).h - 28, int(randomNumber(g) % 2) ? Ammo : DamageBoost, 14);
 }
 
 void completeLevel(Game& g) {
@@ -214,42 +276,132 @@ void completeLevel(Game& g) {
     else g.mode = StageClear;
 }
 
-static void fireBolt(Game& g, Enemy& e) {
+// Enemy projectile. Aimed shots head for the player; lobbed ones arc under gravity.
+static void fireBolt(Game& g, Enemy& e, bool aimed, bool lobbed) {
+    Rect r = enemyRect(e);
+    float sx = e.x + r.w / 2 - 6, sy = e.y + r.h / 2 - 4;
     for (auto& b : g.bolts)
-        if (!b.active) { b = {e.x + 16, e.y + 20, float(e.dir * 220), 0, 5, 12, true}; g.boltSerial++; return; }
+        if (!b.active) {
+            b = Projectile();
+            b.x = sx; b.y = sy; b.life = 5; b.damage = 12; b.active = true;
+            float tx = g.p.x + 14 - sx, ty = g.p.y + 27 - sy;
+            if (lobbed) {
+                // Pick a lob that lands near the player after ~1.1 s.
+                float t = 1.1f;
+                b.gravity = 700;
+                b.vx = clampValue(tx / t, -300, 300);
+                b.vy = clampValue((ty - 0.5f * b.gravity * t * t) / t, -650, 200);
+                b.damage = 14;
+            } else if (aimed) {
+                float len = std::sqrt(tx * tx + ty * ty);
+                if (len < 1) len = 1;
+                b.vx = tx / len * 260; b.vy = ty / len * 260;
+                b.damage = 10;
+            } else {
+                b.vx = float(e.dir * 220); b.vy = 0;
+            }
+            g.boltSerial++;
+            return;
+        }
+}
+
+static void explode(Game& g, float x, float y, int damage, float radius, float freeze) {
+    g.grenade.active = false;
+    g.explosion = .3f; g.explosionX = x; g.explosionY = y; g.explosionRadius = radius;
+    g.hitSerial++; g.explodeSerial++;
+    for (int i = 0; i < g.enemyCount; i++)
+        if (g.enemies[i].active) {
+            Rect r = enemyRect(g.enemies[i]); float dx = r.x + r.w / 2 - x, dy = r.y + r.h / 2 - y;
+            if (dx * dx + dy * dy < radius * radius) {
+                if (freeze > 0) g.enemies[i].frozen = freeze;
+                hitEnemy(g, i, damage);
+            }
+        }
 }
 
 static void attack(Game& g, const Input& in) {
     Player& p = g.p;
+    const HeroDef& h = heroOf(p);
     if (p.cooldown > 0) return;
     float dx = in.aiming ? in.aimX - (p.x + 14) : float(p.facing);
     float dy = in.aiming ? in.aimY - (p.y + 22) : 0;
     float length = std::sqrt(dx * dx + dy * dy);
     if (length < 1) { dx = float(p.facing); dy = 0; length = 1; }
     dx /= length; dy /= length;
-    if (p.weapon == 1) { p.attackTime = .19f; p.cooldown = .29f; g.shotSerial++; g.swingSerial++; }
-    if (p.weapon == 2 && p.ammo > 0 && !g.bullet.active) {
-        p.ammo--; p.cooldown = .25f; p.attackTime = .12f; g.shotSerial++;
-        g.bullet = {p.x + 14 + dx * 24, p.y + 22 + dy * 24, dx * 660, dy * 660, 2, p.boost > 0 ? 20 : 10, true};
+    if (p.weapon == 1) { p.attackTime = h.meleeTime; p.cooldown = h.meleeCooldown; g.shotSerial++; g.swingSerial++; }
+    if (p.weapon == 2 && p.ammo > 0 && activeBullets(g) + h.gunPellets <= h.gunMaxBullets) {
+        p.ammo--; p.cooldown = h.gunCooldown; p.attackTime = .12f; g.shotSerial++;
+        float base = std::atan2(dy, dx);
+        int damage = p.boost > 0 ? h.gunDamage * 2 : h.gunDamage;
+        int fired = 0;
+        for (auto& b : g.bullets) {
+            if (fired >= h.gunPellets) break;
+            if (b.active) continue;
+            float spread = h.gunPellets > 1 ? (float(fired) / (h.gunPellets - 1) - 0.5f) * 2 * h.gunSpread
+                                            : (float(randomNumber(g) % 1000) / 1000.0f - 0.5f) * 2 * h.gunSpread;
+            float a = base + spread;
+            float ax = std::cos(a), ay = std::sin(a);
+            // Twin SMGs alternate barrels.
+            float side = p.hero == Kira ? ((g.shotSerial % 2) ? 5.0f : -5.0f) : 0.0f;
+            b = Projectile();
+            b.x = p.x + 14 + ax * 24; b.y = p.y + 22 + ay * 24 + side;
+            b.vx = ax * h.gunSpeed; b.vy = ay * h.gunSpeed;
+            b.life = h.gunLife; b.damage = damage; b.active = true;
+            fired++;
+        }
     }
     if (p.weapon == 3 && p.grenades > 0 && !g.grenade.active) {
         p.grenades--; p.cooldown = .6f; p.attackTime = .15f; g.shotSerial++;
-        g.grenade = {p.x + 14, p.y + 12, dx * 390, dy * 390 - 180, 1.15f, 40, true};
+        g.grenade = Projectile();
+        g.grenade.x = p.x + 14; g.grenade.y = p.y + 12;
+        g.grenade.vx = dx * h.bombSpeed; g.grenade.vy = dy * h.bombSpeed - h.bombLift;
+        g.grenade.life = h.bombFuse; g.grenade.damage = h.bombDamage; g.grenade.active = true;
+        g.grenade.gravity = h.bombGravity;
     }
+}
+
+// Q ability: each hero has their own.
+static void special(Game& g) {
+    Player& p = g.p;
+    const HeroDef& h = heroOf(p);
+    if (p.specialTimer > 0) return;
+    if (p.hero == Quinn) {
+        p.slow = std::max(p.slow, 3.5f);
+    } else if (p.hero == Kira) {
+        p.dash = 0.22f; p.vine = -1; p.climbing = false;
+        g.swingSerial++; // dash damage counts as its own strike
+    } else {
+        if (!p.grounded) return;
+        g.explosion = .3f; g.explosionX = p.x + 14; g.explosionY = p.y + 54; g.explosionRadius = 170;
+        for (int i = 0; i < g.enemyCount; i++) {
+            Enemy& e = g.enemies[i];
+            if (!e.active) continue;
+            Rect r = enemyRect(e);
+            float ex = r.x + r.w / 2 - (p.x + 14), ey = r.y + r.h - (p.y + 54);
+            if (std::fabs(ex) < 170 && std::fabs(ey) < 90) {
+                if (e.kind != Insect && e.kind != Drone && e.kind != Fish) e.vy = -320;
+                hitEnemy(g, i, 40);
+            }
+        }
+    }
+    p.specialTimer = h.specialCooldown;
+    g.specialSerial++;
 }
 
 static void updatePlayer(Game& g, const Input& in, float dt) {
     Player& p = g.p;
+    const HeroDef& hero = heroOf(p);
     bool jumpPressed = in.jump && !g.lastJump, grab = in.grab && !g.lastGrab;
     if (jumpPressed) p.jumpBuffer = JUMP_BUFFER;
     else p.jumpBuffer = clampValue(p.jumpBuffer - dt, 0, 1);
     if (in.weapon >= 1 && in.weapon <= 3) p.weapon = in.weapon;
+    if (in.special && !g.lastSpecial) special(g);
     int col = int((p.x + 14) / TILE);
     int firstLadderRow = ROWS;
     bool ladder = false;
     float nearest = 100000;
     int candidate = -1;
-    // The ladder is narrower than Quinn. W/Up (or S/Down from the top) catches a
+    // The ladder is narrower than the hero. W/Up (or S/Down from the top) catches a
     // nearby ladder rather than demanding pixel-perfect alignment.
     for (int c = col - 2; c <= col + 2; c++)
         if (c >= 0 && c < COLS)
@@ -266,12 +418,13 @@ static void updatePlayer(Game& g, const Input& in, float dt) {
         col = candidate; ladder = true;
         for (int r = 0; r < ROWS; r++) if (g.tiles[r][col] == 'L') { firstLadderRow = r; break; }
     }
+    if (p.dash > 0) ladder = false;
     // Standing on the deck above a ladder, Down starts a descent instead of a crouch.
     bool atLadderTop = ladder && p.grounded && p.y + 54 <= firstLadderRow * TILE + 1;
-    bool wantCrouch = in.down && p.grounded && !ladder;
+    bool wantCrouch = in.down && p.grounded && !ladder && p.dash <= 0;
     if (wantCrouch && !p.crouch) { p.y += 24; p.crouch = true; }
     if (!wantCrouch && p.crouch && !blocked(g, {p.x, p.y - 24, 28, 54})) { p.y -= 24; p.crouch = false; }
-    p.vx = (in.right - in.left) * (p.crouch ? 125.0f : 235.0f);
+    p.vx = (in.right - in.left) * (p.crouch ? hero.speed * 0.53f : hero.speed);
     if (p.vx != 0) p.facing = p.vx > 0 ? 1 : -1;
     if (ladder && (in.up || in.down) && !(atLadderTop && in.up)) {
         p.climbing = true; p.vy = (in.down - in.up) * 160.0f; p.jumps = 0;
@@ -300,13 +453,23 @@ static void updatePlayer(Game& g, const Input& in, float dt) {
         else p.coyote = clampValue(p.coyote - dt, 0, 1);
         // Walking off a ledge spends the ground jump once coyote time is over.
         if (!p.grounded && !p.climbing && p.coyote <= 0 && p.jumps == 0) p.jumps = 1;
-        bool canJump = p.grounded || p.climbing || p.coyote > 0 || (p.doubleJump && p.jumps < 2);
-        if (p.vine < 0 && p.jumpBuffer > 0 && canJump) {
-            p.vy = -510; p.jumps++; p.grounded = false; p.climbing = false; p.coyote = 0; p.jumpBuffer = 0;
+        bool extraJump = p.doubleJump || hero.innateDoubleJump;
+        bool canJump = p.grounded || p.climbing || p.coyote > 0 || (extraJump && p.jumps < 2);
+        if (p.vine < 0 && p.jumpBuffer > 0 && canJump && p.dash <= 0) {
+            p.vy = -hero.jumpVelocity; p.jumps++; p.grounded = false; p.climbing = false; p.coyote = 0; p.jumpBuffer = 0;
             g.jumpSerial++;
-            if (p.jumps == 2) p.energy += .5f * 510 * 510;
+            if (p.jumps == 2) p.energy += .5f * hero.jumpVelocity * hero.jumpVelocity;
         }
-        if (!p.climbing) p.vy = clampValue(p.vy + 1250 * dt, -650, 700);
+        if (p.dash > 0) {
+            // Phase dash: a fast horizontal burst that passes through enemies.
+            p.dash = std::max(0.0f, p.dash - dt);
+            p.vx = p.facing * 900.0f; p.vy = 0;
+            Rect body = playerRect(p);
+            for (int i = 0; i < g.enemyCount; i++) {
+                Enemy& e = g.enemies[i];
+                if (e.active && e.lastSwing != g.swingSerial && overlaps(body, enemyRect(e))) { e.lastSwing = g.swingSerial; hitEnemy(g, i, 25); }
+            }
+        } else if (!p.climbing) p.vy = clampValue(p.vy + 1250 * dt, -650, 700);
         moveBody(g, p.x, p.y, p.vx, p.vy, 28, p.crouch ? 30 : 54, dt, p.grounded);
         if (p.climbing && in.up && p.y + 54 <= firstLadderRow * TILE) {
             // Step from the ladder opening onto the adjacent upper platform.
@@ -319,28 +482,32 @@ static void updatePlayer(Game& g, const Input& in, float dt) {
     }
     p.x = clampValue(p.x, 0, float(g.screens * SCREEN_W - 28));
     if (p.y > SCREEN_H + 80) loseLife(g);
-    if (in.aiming && std::fabs(in.aimX - (p.x + 14)) > 12) p.facing = in.aimX > p.x + 14 ? 1 : -1;
-    if (in.attack) attack(g, in);
+    if (in.aiming && p.dash <= 0 && std::fabs(in.aimX - (p.x + 14)) > 12) p.facing = in.aimX > p.x + 14 ? 1 : -1;
+    if (in.attack && p.dash <= 0) attack(g, in);
     if (p.attackTime > 0 && p.weapon == 1) {
-        Rect whip = {p.facing > 0 ? p.x + 22 : p.x - 78, p.y + 8, 84, p.crouch ? 24.0f : 42.0f};
+        float reach = hero.meleeReach, height = p.crouch ? hero.meleeHeight * 0.6f : hero.meleeHeight;
+        Rect melee = {p.facing > 0 ? p.x + 22 : p.x + 6 - reach, p.y + 8, reach, height};
+        int damage = hero.meleeDamage;
         // Each swing damages a given enemy at most once.
         for (int i = 0; i < g.enemyCount; i++) {
             Enemy& e = g.enemies[i];
-            if (e.active && e.lastSwing != g.swingSerial && overlaps(whip, enemyRect(e))) {
-                e.lastSwing = g.swingSerial; hitEnemy(g, i, 30);
+            if (e.active && e.lastSwing != g.swingSerial && overlaps(melee, enemyRect(e))) {
+                e.lastSwing = g.swingSerial;
+                if (p.hero == Marcus && e.kind != Drone && e.kind != Insect && e.kind != Fish) { e.vy = -220; e.vx = p.facing * 120.0f; }
+                hitEnemy(g, i, damage);
             }
         }
         for (int i = 0; i < g.vineCount; i++) {
             Vine& v = g.vines[i];
             float tipX = v.x + std::sin(v.angle) * v.length, tipY = v.y + std::cos(v.angle) * v.length;
-            if (v.regrow <= 0 && overlaps(whip, {tipX - 12, tipY - 12, 24, 24})) v.regrow = 4;
+            if (v.regrow <= 0 && overlaps(melee, {tipX - 12, tipY - 12, 24, 24})) v.regrow = 4;
         }
         for (int y = 0; y < ROWS; y++)
             for (int x = 0; x < g.screens * 24; x++)
-                if (g.tiles[y][x] == 'V' && g.crumble[y][x] >= 0 && overlaps(whip, {float(x * TILE), float(y * TILE), 40, 40}))
+                if (g.tiles[y][x] == 'V' && g.crumble[y][x] >= 0 && overlaps(melee, {float(x * TILE), float(y * TILE), 40, 40}))
                     g.crumble[y][x] = -4;
     }
-    g.lastJump = in.jump; g.lastAttack = in.attack; g.lastGrab = in.grab;
+    g.lastJump = in.jump; g.lastAttack = in.attack; g.lastGrab = in.grab; g.lastSpecial = in.special;
 }
 
 static void updateEnemies(Game& g, float dt) {
@@ -354,19 +521,49 @@ static void updateEnemies(Game& g, float dt) {
         }
     for (int i = 0; i < g.enemyCount; i++) {
         Enemy& e = g.enemies[i]; if (!e.active) continue;
-        e.flash = clampValue(e.flash - dt, 0, 1); e.timer += dt;
+        e.flash = clampValue(e.flash - dt, 0, 1);
         if (std::fabs(e.x - g.p.x) > SCREEN_W * 1.5f) continue;
+        Rect r = enemyRect(e);
+        if (e.frozen > 0) {
+            // Frozen solid: no movement, no attacks, no contact damage. Gravity still applies.
+            e.frozen = std::max(0.0f, e.frozen - dt);
+            if (e.kind != Insect && e.kind != Drone && e.kind != Fish) {
+                e.vx = 0; e.vy = clampValue(e.vy + 1100 * dt, -550, 650);
+                moveBody(g, e.x, e.y, e.vx, e.vy, r.w, r.h, dt, e.grounded);
+            }
+            continue;
+        }
+        e.timer += dt;
         e.dir = g.p.x > e.x ? 1 : -1;
         if (e.kind == Insect) {
             e.x += e.dir * 70 * dt; e.y = e.homeY + std::sin(e.timer * 3) * 42;
+        } else if (e.kind == Drone) {
+            // Hover above and to the side of the player, firing aimed shots.
+            float targetX = g.p.x + 14 - e.dir * 220 - r.w / 2, targetY = clampValue(g.p.y - 150, 120, 420);
+            e.x += clampValue(targetX - e.x, -90 * dt, 90 * dt);
+            e.y += clampValue(targetY - e.y, -70 * dt, 70 * dt) + std::sin(e.timer * 4) * 0.6f;
+            if (e.timer > 2.6f) { fireBolt(g, e, true, false); e.timer = 0; }
         } else if (e.kind == Fish) {
             e.y = e.homeY - std::fabs(std::sin(e.timer * 1.8f)) * 190;
-            if (e.timer > 3.5f) { fireBolt(g, e); e.timer = 0; }
+            if (e.timer > 3.5f) { fireBolt(g, e, false, false); e.timer = 0; }
+        } else if (e.kind == Spitter) {
+            // Rooted plant: lobs gel blobs at the player when in range.
+            e.vx = 0;
+            e.vy = clampValue(e.vy + 1100 * dt, -550, 650);
+            moveBody(g, e.x, e.y, e.vx, e.vy, r.w, r.h, dt, e.grounded);
+            if (e.timer > 3.0f && std::fabs(e.x - g.p.x) < 520) { fireBolt(g, e, false, true); e.timer = 0; }
         } else {
-            Rect r = enemyRect(e);
-            e.vx = e.kind == Shooter ? 0 : float(e.dir * (e.kind == Leopard ? 145 : (e.kind == Crawler ? 55 : 80)));
+            if (e.kind == Brute) {
+                // Slow walk, then a short charge when the player is close.
+                if (e.charge > 0) e.charge -= dt;
+                if (e.charge <= 0 && e.timer > 3.5f && std::fabs(e.x - g.p.x) < 360) { e.charge = 0.9f; e.timer = 0; }
+                if (e.grounded || e.vx == 0) e.vx = float(e.dir * (e.charge > 0 ? 230 : 42));
+            } else {
+                bool knocked = !e.grounded && std::fabs(e.vx) > 100 && e.kind != Leopard;
+                if (!knocked) e.vx = e.kind == Shooter ? 0 : float(e.dir * (e.kind == Leopard ? 145 : (e.kind == Crawler ? 55 : 80)));
+            }
             if ((e.kind == Jumper || e.kind == Leopard) && e.grounded && e.timer > 1.1f) { e.vy = -350; e.timer = 0; }
-            if (e.kind == Shooter && e.timer > 2.2f) { fireBolt(g, e); e.timer = 0; }
+            if (e.kind == Shooter && e.timer > 2.2f) { fireBolt(g, e, false, false); e.timer = 0; }
             if (e.kind == Warrior && std::fabs(e.x - g.p.x) < 65) e.vx = 0;
             // Patrol at ledges; jumpers can cross short gaps while airborne.
             int ahead = int((e.x + (e.dir > 0 ? r.w + 6 : -6)) / TILE), below = int((e.y + r.h + 6) / TILE);
@@ -375,42 +572,50 @@ static void updateEnemies(Game& g, float dt) {
             moveBody(g, e.x, e.y, e.vx, e.vy, r.w, r.h, dt, e.grounded);
             if (e.y > 720) { e.x = e.homeX; e.y = e.homeY; e.vy = 0; }
         }
-        if (overlaps(playerRect(g.p), enemyRect(e))) damagePlayer(g, e.kind == Warrior ? 20 : 12);
+        if (overlaps(playerRect(g.p), enemyRect(e))) damagePlayer(g, ENEMIES[e.kind].contactDamage);
     }
 }
 
 static void updateProjectiles(Game& g, float dt) {
-    Projectile& b = g.bullet;
-    if (b.active) {
+    for (auto& b : g.bullets) {
+        if (!b.active) continue;
         // Substeps ensure a fast bullet cannot skip a narrow enemy.
         int steps = 1 + int((std::fabs(b.vx) + std::fabs(b.vy)) * dt / 8);
         for (int n = 0; n < steps && b.active; n++) {
             b.x += b.vx * dt / steps;
             b.y += b.vy * dt / steps;
-            if (blocked(g, {b.x, b.y, 9, 5})) b.active = false;
+            if (blocked(g, {b.x, b.y, 9, 5})) { b.active = false; g.impactX = b.x; g.impactY = b.y; g.bulletImpactSerial++; }
             for (int i = 0; i < g.enemyCount && b.active; i++)
-                if (g.enemies[i].active && overlaps({b.x, b.y, 9, 5}, enemyRect(g.enemies[i]))) { hitEnemy(g, i, b.damage); b.active = false; }
+                if (g.enemies[i].active && overlaps({b.x, b.y, 9, 5}, enemyRect(g.enemies[i]))) {
+                    hitEnemy(g, i, b.damage); b.active = false;
+                    g.impactX = b.x; g.impactY = b.y; g.bulletImpactSerial++;
+                }
         }
         b.life -= dt; if (b.life <= 0) b.active = false;
     }
     Projectile& gr = g.grenade;
     if (gr.active) {
-        gr.life -= dt; gr.vy += 900 * dt; bool floor = false;
+        const HeroDef& h = heroOf(g.p);
+        gr.life -= dt; gr.vy += gr.gravity * dt;
+        bool floor = false;
+        float vx0 = gr.vx, vy0 = gr.vy;
         moveBody(g, gr.x, gr.y, gr.vx, gr.vy, 12, 12, dt, floor);
-        if (floor) { gr.vy = -100; gr.vx *= .7f; }
-        if (gr.life <= 0) {
-            gr.active = false; g.explosion = .3f; g.explosionX = gr.x; g.explosionY = gr.y; g.hitSerial++; g.explodeSerial++;
+        bool hitWall = (vx0 != 0 && gr.vx == 0) || (vy0 != 0 && gr.vy == 0);
+        bool hitEnemyBody = false;
+        if (h.bombOnContact)
             for (int i = 0; i < g.enemyCount; i++)
-                if (g.enemies[i].active) {
-                    Rect r = enemyRect(g.enemies[i]); float dx = r.x + r.w / 2 - gr.x, dy = r.y + r.h / 2 - gr.y;
-                    if (dx * dx + dy * dy < 150 * 150) hitEnemy(g, i, 40);
-                }
+                if (g.enemies[i].active && overlaps({gr.x, gr.y, 12, 12}, enemyRect(g.enemies[i]))) hitEnemyBody = true;
+        if (h.bombOnContact && (hitWall || hitEnemyBody || gr.life <= 0)) {
+            explode(g, gr.x + 6, gr.y + 6, gr.damage, h.bombRadius, h.bombFreeze);
+        } else {
+            if (floor) { gr.vy = -100; gr.vx *= .7f; }
+            if (gr.life <= 0) explode(g, gr.x + 6, gr.y + 6, gr.damage, h.bombRadius, h.bombFreeze);
         }
     }
     for (auto& bolt : g.bolts)
         if (bolt.active) {
-            bolt.x += bolt.vx * dt; bolt.life -= dt;
-            if (blocked(g, {bolt.x, bolt.y, 12, 8}) || bolt.life <= 0) bolt.active = false;
+            bolt.x += bolt.vx * dt; bolt.y += bolt.vy * dt; bolt.vy += bolt.gravity * dt; bolt.life -= dt;
+            if (blocked(g, {bolt.x, bolt.y, 12, 8}) || bolt.life <= 0 || bolt.y > SCREEN_H + 40) bolt.active = false;
             if (bolt.active && overlaps({bolt.x, bolt.y, 12, 8}, playerRect(g.p))) { damagePlayer(g, bolt.damage); bolt.active = false; }
         }
 }
@@ -418,7 +623,7 @@ static void updateProjectiles(Game& g, float dt) {
 void updateGame(Game& g, const Input& in, float dt) {
     if (g.mode != Playing) return;
     dt = clampValue(dt, 0, .025f); g.elapsed += dt; g.healthClock += dt;
-    float* timers[] = {&g.p.hurt, &g.p.attackTime, &g.p.cooldown, &g.p.shield, &g.p.boost, &g.p.slow, &g.explosion};
+    float* timers[] = {&g.p.hurt, &g.p.attackTime, &g.p.cooldown, &g.p.shield, &g.p.boost, &g.p.slow, &g.explosion, &g.p.specialTimer};
     for (float* t : timers) *t = clampValue(*t - dt, 0, 10000);
     for (int i = 0; i < g.vineCount; i++) {
         g.vines[i].angle = std::sin(g.elapsed * 1.7f + i) * .65f;
@@ -439,7 +644,7 @@ void updateGame(Game& g, const Input& in, float dt) {
                 else if (timer > 0) timer += dt;
                 if (timer > CRUMBLE_DELAY) { tile = 'b'; timer = CRUMBLE_REGROW; }
             } else if (tile == 'b') {
-                // A dropped girder returns once its timer runs out and Quinn is clear of it.
+                // A dropped girder returns once its timer runs out and the hero is clear of it.
                 timer -= dt;
                 if (timer <= 0 && !overlaps(body, cell)) { tile = 'B'; timer = 0; }
             }
