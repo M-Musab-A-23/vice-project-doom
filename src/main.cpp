@@ -4,6 +4,7 @@
 #include "game.h"
 #include "renderer.h"
 #include "scene.h"
+#include "lore.h"
 #define GLFW_INCLUDE_NONE
 #include "GLFW/glfw3.h"
 #include <cmath>
@@ -11,8 +12,9 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <vector>
 
-#define GAME_VERSION "1.0.0"
+#define GAME_VERSION "1.1.0"
 
 namespace {
 
@@ -60,6 +62,8 @@ struct App {
     float time = 0, camX = 14, camY = 8, shownScore = 0;
     float stageIntro = 0, modeTime = 0, hintTime = 0;
     int menuIndex = 0, lastMode = -1, stageKills[3] = {}, stageTime[3] = {};
+    int selHero = Quinn, galleryTab = 0, galleryIndex = 0, galleryPose = 1;
+    float showYaw = -65, dragX = -1;
     bool quit = false;
     Camera3D cam{};
 };
@@ -155,6 +159,7 @@ Input readInput(App& a) {
     in.jump = keyHeld(KEY_SPACE);
     in.attack = keyHeld(KEY_F) || keyHeld(KEY_J) || mouseHeld(MOUSE_BUTTON_LEFT);
     in.grab = keyHeld(KEY_E) || mouseHeld(MOUSE_BUTTON_RIGHT);
+    in.special = keyHeld(KEY_Q) || keyHeld(KEY_LEFT_SHIFT);
     if (keyHeld(KEY_ONE)) in.weapon = 1;
     if (keyHeld(KEY_TWO)) in.weapon = 2;
     if (keyHeld(KEY_THREE)) in.weapon = 3;
@@ -171,6 +176,7 @@ Input readInput(App& a) {
         in.jump |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
         in.attack |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_LEFT) || GetGamepadAxisMovement(0, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.3f;
         in.grab |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+        in.special |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_UP) || GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_TRIGGER) > 0.3f;
         if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) in.weapon = a.game.p.weapon % 3 + 1;
         if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) in.weapon = (a.game.p.weapon + 1) % 3 + 1;
         float rx = GetGamepadAxisMovement(0, GAMEPAD_AXIS_RIGHT_X), ry = GetGamepadAxisMovement(0, GAMEPAD_AXIS_RIGHT_Y);
@@ -251,7 +257,8 @@ void drawHUD(App& a) {
     float s = ui(), W = float(GetScreenWidth());
     // Player panel
     panel(18 * s, 16 * s, 330 * s, 92 * s);
-    text(fontDisplay, "QUINN HART", 34 * s, 26 * s, 15, C_CYAN, 3);
+    const HeroDef& hd = heroOf(p);
+    text(fontDisplay, hd.name, 34 * s, 26 * s, 15, C_CYAN, 3);
     for (int i = 0; i < p.lives; i++) {
         float x = 330 * s - i * 22 * s, y = 33 * s;
         DrawPoly({x, y}, 6, 8 * s, 30, C_GOLD);
@@ -260,13 +267,14 @@ void drawHUD(App& a) {
     // HP: 10 segments per 100 HP, overflow in gold
     for (int i = 0; i < 10; i++) {
         float x = 34 * s + i * 30 * s, y = 52 * s;
-        float fill = std::fmin(1.0f, std::fmax(0.0f, (p.hp - i * 10) / 10.0f));
+        float seg = hd.maxHp / 10.0f;
+        float fill = std::fmin(1.0f, std::fmax(0.0f, (p.hp - i * seg) / seg));
         DrawRectangleRounded({x, y, 26 * s, 14 * s}, 0.3f, 4, {30, 44, 60, 255});
-        Color col = p.hp > 100 ? C_GOLD : (p.hp < 30 ? C_RED : C_GREEN);
+        Color col = p.hp > hd.maxHp ? C_GOLD : (p.hp < hd.maxHp * 0.3f ? C_RED : C_GREEN);
         if (fill > 0) DrawRectangleRounded({x, y, 26 * s * fill, 14 * s}, 0.3f, 4, col);
     }
     char buf[96];
-    std::snprintf(buf, sizeof buf, "HP %d", p.hp);
+    std::snprintf(buf, sizeof buf, "HP %d", p.hp > 0 ? p.hp : 0);
     text(fontBody, buf, 34 * s, 70 * s, 20, C_WHITEISH);
     // Active effects
     float ex = 110 * s;
@@ -280,7 +288,7 @@ void drawHUD(App& a) {
     effect("SHIELD", p.shield, 4, C_GREEN);
     effect("OVERCHARGE", p.boost, 8, C_RED);
     effect("SLOW-MO", p.slow, 7, {190, 130, 255, 255});
-    if (p.doubleJump) text(fontBody, "DOUBLE JUMP", 230 * s, 26 * s, 15, {120, 200, 255, 255});
+    if (p.doubleJump || hd.innateDoubleJump) { text(fontBody, "DOUBLE JUMP", ex, 70 * s, 17, {120, 200, 255, 255}); ex += textW(fontBody, "DOUBLE JUMP", 17) + 14 * s; }
 
     // Stage panel
     float cw = 380 * s, cx = W / 2 - cw / 2;
@@ -306,26 +314,54 @@ void drawHUD(App& a) {
     text(fontBody, buf, W - 222 * s, 36 * s, 36, C_GOLD, 3);
 
     // Weapons
-    const char* names[] = {"LASER WHIP", "MAGNUM", "GRENADES"};
+    const char* names[] = {hd.meleeName, hd.gunName, hd.bombName};
     for (int i = 0; i < 3; i++) {
-        float x = 18 * s + i * 150 * s, y = GetScreenHeight() - 78 * s;
+        float x = 18 * s + i * 168 * s, y = GetScreenHeight() - 78 * s;
         bool sel = p.weapon == i + 1;
-        panel(x, y, 140 * s, 60 * s, sel ? Color{16, 52, 78, 230} : C_INK, sel ? C_CYAN : Color{70, 230, 255, 50});
+        panel(x, y, 158 * s, 60 * s, sel ? Color{16, 52, 78, 230} : C_INK, sel ? C_CYAN : Color{70, 230, 255, 50});
         std::snprintf(buf, sizeof buf, "%d", i + 1);
         text(fontDisplay, buf, x + 10 * s, y + 8 * s, 14, sel ? C_CYAN : Color{90, 120, 140, 255});
-        text(fontBody, names[i], x + 30 * s, y + 6 * s, 17, sel ? C_WHITEISH : Color{140, 160, 180, 255});
+        float nameSize = std::strlen(names[i]) > 12 ? 15.0f : 17.0f;
+        text(fontBody, names[i], x + 30 * s, y + 6 * s + (17 - nameSize) * s, nameSize, sel ? C_WHITEISH : Color{140, 160, 180, 255});
         std::string amount = i == 0 ? "INF" : std::to_string(i == 1 ? p.ammo : p.grenades);
         Color ac = (i == 1 && p.ammo == 0) || (i == 2 && p.grenades == 0) ? C_RED : (sel ? C_GOLD : Color{170, 150, 110, 255});
         text(fontBody, amount, x + 30 * s, y + 24 * s, 30, ac, 2);
-        if (i == 1 && p.boost > 0) text(fontBody, "x2", x + 100 * s, y + 32 * s, 18, C_RED);
+        if (i == 1 && p.boost > 0) text(fontBody, "x2", x + 118 * s, y + 32 * s, 18, C_RED);
+    }
+    // Special ability card
+    {
+        float x = 18 * s + 3 * 168 * s, y = GetScreenHeight() - 78 * s;
+        bool ready = p.specialTimer <= 0;
+        float pulse = ready ? 0.5f + 0.5f * sinf(a.time * 5) : 0;
+        panel(x, y, 190 * s, 60 * s, ready ? Color{40, 24, 60, 230} : C_INK, ready ? alpha(Color{200, 140, 255, 255}, 0.5f + 0.5f * pulse) : Color{200, 140, 255, 50});
+        text(fontDisplay, "Q", x + 10 * s, y + 8 * s, 14, ready ? Color{210, 160, 255, 255} : Color{90, 80, 110, 255});
+        text(fontBody, hd.specialName, x + 30 * s, y + 6 * s, 17, ready ? C_WHITEISH : Color{140, 130, 160, 255});
+        float k = 1.0f - p.specialTimer / hd.specialCooldown;
+        DrawRectangleRounded({x + 30 * s, y + 36 * s, 145 * s, 10 * s}, 0.5f, 4, {40, 34, 56, 255});
+        DrawRectangleRounded({x + 30 * s, y + 36 * s, 145 * s * k, 10 * s}, 0.5f, 4, ready ? Color{200, 140, 255, 255} : Color{120, 90, 160, 255});
+    }
+    // Health bars over wounded enemies
+    for (int i = 0; i < g.enemyCount; i++) {
+        const Enemy& e = g.enemies[i];
+        int maxHp = ENEMIES[e.kind].hp;
+        if (!e.active || e.hp >= maxHp) continue;
+        Rect rc = enemyRect(e);
+        Vector3 top = {WX(rc.x + rc.w / 2), WY(rc.y) + 0.35f, 0};
+        Vector2 sp = GetWorldToScreen(top, a.cam);
+        if (sp.x < 0 || sp.x > W || sp.y < 0) continue;
+        float bw = (maxHp >= 120 ? 80 : 46) * s, bh = 6 * s;
+        DrawRectangleRounded({sp.x - bw / 2 - 2 * s, sp.y - 2 * s, bw + 4 * s, bh + 4 * s}, 0.4f, 4, {0, 0, 0, 170});
+        float k = float(e.hp) / maxHp;
+        Color c = e.frozen > 0 ? Color{150, 220, 255, 255} : (k > 0.5f ? C_GREEN : (k > 0.25f ? C_GOLD : C_RED));
+        DrawRectangleRounded({sp.x - bw / 2, sp.y, bw * k, bh}, 0.4f, 4, c);
     }
     // Controls hint for the first seconds of each stage
     if (a.hintTime > 0) {
         float al = std::fmin(1.0f, a.hintTime);
-        const char* hint = "A/D move   SPACE jump   W/S climb   E grab vine   MOUSE aim + fire   1/2/3 weapons   ESC pause";
+        const char* hint = "A/D move   SPACE jump   W/S climb   E vine   MOUSE aim + fire   1/2/3 weapons   Q special   ESC pause";
         float w = textW(fontBody, hint, 17) + 30 * s;
-        panel(W - w - 18 * s, GetScreenHeight() - 54 * s, w, 36 * s, alpha(C_INK, al), alpha(Color{70, 230, 255, 60}, al));
-        text(fontBody, hint, W - w - 3 * s, GetScreenHeight() - 46 * s, 17, alpha(C_WHITEISH, al));
+        panel(W - w - 18 * s, GetScreenHeight() - 128 * s, w, 36 * s, alpha(C_INK, al), alpha(Color{70, 230, 255, 60}, al));
+        text(fontBody, hint, W - w - 3 * s, GetScreenHeight() - 120 * s, 17, alpha(C_WHITEISH, al));
     }
     // Score popups in world space
     for (const auto& pu : a.fx.popups) {
@@ -367,18 +403,20 @@ void drawControls(App&) {
         {"E  or  RIGHT MOUSE", "Grab and release a hanging vine"},
         {"MOUSE", "Aim"},
         {"LEFT MOUSE  /  F  /  J", "Fire the selected weapon"},
-        {"1 / 2 / 3  or  WHEEL", "Laser whip  /  Magnum  /  Grenades"},
+        {"1 / 2 / 3  or  WHEEL", "Melee  /  Gun  /  Explosive (depends on the hero)"},
+        {"Q  or  LEFT SHIFT", "Hero special ability (recharges over time)"},
         {"ESC  or  P", "Pause"},
         {"F11", "Toggle fullscreen"},
         {"M", "Mute audio"},
-        {"GAMEPAD", "Stick move, A jump, X fire, B vine, bumpers swap, right stick aim"},
+        {"GAMEPAD", "Stick move, A jump, X fire, B vine, Y special, bumpers swap, right stick aim"},
     };
-    panel(W / 2 - 430 * s, y - 16 * s, 860 * s, 11 * 38 * s + 30 * s);
-    for (int i = 0; i < 11; i++) {
+    const int rowCount = int(sizeof rows / sizeof rows[0]);
+    panel(W / 2 - 430 * s, y - 16 * s, 860 * s, rowCount * 38 * s + 30 * s);
+    for (int i = 0; i < rowCount; i++) {
         text(fontDisplay, rows[i][0], W / 2 - 400 * s, y + i * 38 * s, 16, C_CYAN, 2);
         text(fontBody, rows[i][1], W / 2 - 60 * s, y + i * 38 * s - 2 * s, 21, C_WHITEISH);
     }
-    textC(fontBody, "Whip vines and leaf walls to clear a path. Crumbling girders drop away and return after a few seconds.", W / 2, y + 11 * 38 * s + 26 * s, 19, {150, 175, 195, 255});
+    textC(fontBody, "Melee attacks clear vines and leaf walls. Crumbling girders drop away and return after a few seconds.", W / 2, y + rowCount * 38 * s + 26 * s, 19, {150, 175, 195, 255});
     textC(fontBody, "ENTER / ESC  to go back", W / 2, GetScreenHeight() - 50 * s, 20, C_GOLD);
 }
 
@@ -397,16 +435,16 @@ void drawStory(App& a) {
         "Quinn Hart, a former special-operations agent, has traced the shipments through the",
         "docks to their source. The Gel isn't spreading on its own. Someone is moving it toward the city.",
         "",
-        "Armed with a laser whip, a Magnum and a belt of grenades, Quinn has one night to cut the",
-        "supply line: from the half-built towers, through Ricardo Port, to the heart of the jungle.",
+        "Two others are hunting the same trail: Kira Vale, a rooftop runner searching for her brother,",
+        "and Marcus Brody, the crane operator who watched the Gel loaded under his own cranes.",
     };
     float pw = 900 * s;
     panel(W / 2 - pw / 2, 150 * s, pw, 12 * 34 * s + 36 * s);
     float al = std::fmin(1.0f, a.modeTime * 1.5f);
     for (int i = 0; i < 12; i++)
         textC(fontBody, lines[i], W / 2, 168 * s + i * 34 * s, 22, alpha(i >= 10 ? C_CYAN : C_WHITEISH, al));
-    textC(fontBody, "The city doesn't know it needs saving. Quinn is going anyway.", W / 2, 150 * s + 12 * 34 * s + 56 * s, 24, alpha(C_GOLD, al), 2);
-    if (int(a.time * 2) % 2 == 0) textC(fontBody, "ENTER  to begin the mission     ESC  to go back", W / 2, H - 50 * s, 20, C_WHITEISH, 2);
+    textC(fontBody, "One night to cut the supply line, from the towers to the heart of the jungle.", W / 2, 150 * s + 12 * 34 * s + 56 * s, 24, alpha(C_GOLD, al), 2);
+    if (int(a.time * 2) % 2 == 0) textC(fontBody, "ENTER  to choose your hero     ESC  to go back", W / 2, H - 50 * s, 20, C_WHITEISH, 2);
 }
 
 void startStage(App& a, int level) {
@@ -419,9 +457,198 @@ void startStage(App& a, int level) {
 }
 
 void newRun(App& a) {
-    newGame(a.game, unsigned(std::time(nullptr)));
+    newGame(a.game, unsigned(std::time(nullptr)), a.selHero);
     a.shownScore = 0;
     startStage(a, 0);
+}
+
+
+// ---------------------------------------------------------------------------
+// Character gallery and hero select
+// ---------------------------------------------------------------------------
+std::vector<std::string> wrapText(const Font& f, const std::string& str, float size, float maxW) {
+    std::vector<std::string> lines;
+    std::string line, word;
+    auto flush = [&]() {
+        if (word.empty()) return;
+        std::string test = line.empty() ? word : line + " " + word;
+        if (textW(f, test, size) > maxW && !line.empty()) { lines.push_back(line); line = word; }
+        else line = test;
+        word.clear();
+    };
+    for (char c : str) { if (c == ' ') flush(); else word += c; }
+    flush();
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+StageLook showroomLook(Vector3 tint) {
+    StageLook L = stageLook(0);
+    L.skyTop = {0.01f, 0.015f, 0.03f};
+    L.skyHorizon = {tint.x * 0.18f + 0.02f, tint.y * 0.18f + 0.02f, tint.z * 0.18f + 0.04f};
+    L.skySun = tint; L.sunScreen = {0.7f, 0.42f}; L.sunSize = 0.0f;
+    L.sunDir = {0.35f, -0.8f, -0.55f}; L.sunColor = {0.85f, 0.82f, 0.78f};
+    L.skyAmb = {0.22f, 0.24f, 0.32f}; L.groundAmb = {0.08f, 0.07f, 0.08f};
+    L.fogColor = {0.03f, 0.035f, 0.06f}; L.fogDensity = 0.03f;
+    L.stars = 0.6f; L.clouds = 0; L.exposure = 1.0f; L.bloom = 0.7f; L.grade = {1, 1, 1};
+    return L;
+}
+
+Vector3 heroTint(int h) { return h == Kira ? rgb(255, 70, 210) : (h == Marcus ? rgb(255, 150, 40) : rgb(50, 230, 255)); }
+
+void renderShowroom(App& a, bool hero, int index) {
+    Renderer& r = a.renderer;
+    Vector3 tint = hero ? heroTint(index) : Vector3{0.5f, 1.0f, 0.4f};
+    r.begin();
+    r.box({0, -0.62f, 0}, {80, 1.0f, 80}, rgb(26, 28, 36), M_CONCRETE);
+    r.shape(MESH_CYLINDER, MatrixIdentity(), {0, -0.06f, 0}, {2.6f, 0.12f, 2.6f}, {0, 0, 0}, rgb(52, 56, 66), M_METAL);
+    r.shape(MESH_CYLINDER, MatrixIdentity(), {0, -0.09f, 0}, {2.74f, 0.04f, 2.74f}, {0, 0, 0}, tint, M_EMISSIVE, 2.5f); // glowing rim
+    for (int k = -3; k <= 3; k++) {
+        r.box({k * 2.2f, 3.0f, -5.5f}, {1.9f, 6.0f, 0.3f}, rgb(30, 32, 42), M_STEEL);
+        r.box({k * 2.2f, 3.0f, -5.33f}, {0.05f, 5.0f, 0.02f}, tint, M_EMISSIVE, 1.2f, 0, false);
+    }
+    float yaw = a.showYaw;
+    if (hero) drawHeroShowcase(r, index, a.time, yaw, a.galleryPose);
+    else drawEnemyShowcase(r, index, a.time, yaw);
+    r.light({2.2f, 2.6f, 2.0f}, 8, tint, hero ? 0.9f : 0.5f);
+    r.light({-2.4f, 1.6f, 1.4f}, 7, {0.8f, 0.85f, 1.0f}, 0.5f);
+    float height = hero ? 1.45f : (index == Brute ? 1.75f : (index == Drone ? 0.8f : 1.1f));
+    Camera3D cam{};
+    float aspect = float(GetScreenWidth()) / GetScreenHeight();
+    float dist = 3.0f + height * 1.2f;
+    float shift = -dist * tanf(18 * DEG2RAD) * aspect * 0.42f;   // put the model in the right-hand part of the screen
+    cam.target = {shift, height * 0.55f, 0};
+    cam.position = {shift, height * 0.55f + 0.55f, dist};
+    cam.up = {0, 1, 0}; cam.fovy = 36; cam.projection = CAMERA_PERSPECTIVE;
+    r.render(cam, showroomLook(tint), a.time, 0, 0, 0);
+}
+
+void statBar(float x, float y, const char* name, int value, Color c) {
+    float s = ui();
+    text(fontBody, name, x, y, 18, {150, 175, 195, 255});
+    for (int i = 0; i < 5; i++)
+        DrawRectangleRounded({x + 110 * s + i * 34 * s, y + 6 * s, 30 * s, 10 * s}, 0.4f, 4, i < value ? c : Color{40, 48, 62, 255});
+}
+
+// Shared by CHARACTERS (both tabs) and the hero select screen (heroes only).
+void drawGallery(App& a, bool select, float dt) {
+    Game& g = a.game;
+    float s = ui(), W = float(GetScreenWidth()), H = float(GetScreenHeight());
+    bool heroTab = select || a.galleryTab == 0;
+    int count = heroTab ? HERO_COUNT : ENEMY_KINDS;
+    int& index = select ? a.selHero : a.galleryIndex;
+    if (index >= count) index = 0;
+    // Browse
+    int d = 0;
+    if (keyTap(KEY_RIGHT) || keyTap(KEY_D)) d = 1;
+    if (keyTap(KEY_LEFT) || keyTap(KEY_A)) d = -1;
+    if (IsGamepadAvailable(0)) {
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) d = 1;
+        if (IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_TRIGGER_1)) d = -1;
+    }
+    // Clickable arrows either side of the model
+    Rectangle left = {W * 0.47f, H * 0.5f - 30 * s, 50 * s, 60 * s}, right = {W - 70 * s, H * 0.5f - 30 * s, 50 * s, 60 * s};
+    Vector2 m = GetMousePosition();
+    if (mouseTap(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(m, left)) d = -1;
+    if (mouseTap(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(m, right)) d = 1;
+    if (d) { index = (index + d + count) % count; a.audio.play(S_SELECT, 0.6f); a.showYaw = -65; }
+    if (!select && (keyTap(KEY_TAB) || keyTap(KEY_UP) || keyTap(KEY_DOWN) || keyTap(KEY_W) || keyTap(KEY_S))) {
+        a.galleryTab = 1 - a.galleryTab; a.galleryIndex = 0; a.audio.play(S_SELECT, 0.6f); a.showYaw = -65;
+    }
+    if (keyTap(KEY_ONE)) a.galleryPose = 1;
+    if (keyTap(KEY_TWO)) a.galleryPose = 2;
+    if (keyTap(KEY_THREE)) a.galleryPose = 3;
+    // Drag to turn the model, otherwise it turns slowly by itself
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && m.x > W * 0.5f && !CheckCollisionPointRec(m, left) && !CheckCollisionPointRec(m, right)) {
+        if (a.dragX >= 0) a.showYaw += (m.x - a.dragX) * 0.5f;
+        a.dragX = m.x;
+    } else {
+        a.dragX = -1;
+        a.showYaw += dt * 14;
+    }
+    // Left panel
+    float px = 40 * s, py = 40 * s, pw = W * 0.44f;
+    DrawRectangleGradientH(0, 0, int(W * 0.55f), int(H), {2, 6, 14, 235}, {2, 6, 14, 0});
+    if (select) {
+        text(fontDisplay, "CHOOSE YOUR HERO", px, py, 30, C_WHITEISH, 4);
+    } else {
+        const char* tabs[] = {"HEROES", "ENEMIES"};
+        for (int t = 0; t < 2; t++) {
+            Rectangle tr = {px + t * 190 * s, py, 175 * s, 40 * s};
+            bool on = a.galleryTab == t;
+            DrawRectangleRounded(tr, 0.3f, 6, on ? Color{20, 60, 90, 220} : Color{10, 18, 30, 200});
+            DrawRectangleRoundedLinesEx(tr, 0.3f, 6, 1.5f * s, on ? C_CYAN : Color{70, 230, 255, 60});
+            textC(fontDisplay, tabs[t], tr.x + tr.width / 2, tr.y + 9 * s, 18, on ? C_WHITEISH : Color{130, 150, 170, 255}, 3);
+            if (mouseTap(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(m, tr) && !on) { a.galleryTab = t; a.galleryIndex = 0; a.audio.play(S_SELECT, 0.6f); }
+        }
+        heroTab = a.galleryTab == 0;
+        count = heroTab ? HERO_COUNT : ENEMY_KINDS;
+        if (a.galleryIndex >= count) a.galleryIndex = 0;
+    }
+    int idx = select ? a.selHero : a.galleryIndex;
+    float y = py + 64 * s;
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "%d / %d", idx + 1, count);
+    text(fontBody, buf, px, y, 18, {120, 140, 160, 255});
+    y += 26 * s;
+    Color accent = C_CYAN;
+    if (heroTab) {
+        const HeroDef& h = HEROES[idx];
+        const HeroLore& l = HERO_LORE[idx];
+        Vector3 t = heroTint(idx);
+        accent = {(unsigned char)(t.x * 255), (unsigned char)(t.y * 255), (unsigned char)(t.z * 255), 255};
+        glowC(fontDisplay, h.name, px + textW(fontDisplay, h.name, 40, 4) / 2, y, 40, C_WHITEISH, alpha(accent, 0.45f), 4);
+        y += 52 * s;
+        text(fontBody, h.title, px, y, 22, accent, 6);
+        y += 40 * s;
+        for (const auto& line : wrapText(fontBody, l.bio, 20, pw)) { text(fontBody, line, px, y, 20, C_WHITEISH); y += 25 * s; }
+        y += 12 * s;
+        statBar(px, y, "POWER", l.power, accent); y += 26 * s;
+        statBar(px, y, "AGILITY", l.agility, accent); y += 26 * s;
+        statBar(px, y, "TOUGHNESS", l.toughness, accent); y += 34 * s;
+        std::snprintf(buf, sizeof buf, "%d HP   //   1 %s   //   2 %s   //   3 %s", h.maxHp, h.meleeName, h.gunName, h.bombName);
+        for (const auto& line : wrapText(fontBody, buf, 19, pw)) { text(fontBody, line, px, y, 19, C_GOLD); y += 24 * s; }
+        y += 6 * s;
+        for (const auto& line : wrapText(fontBody, l.passive, 18, pw)) { text(fontBody, line, px, y, 18, {170, 190, 210, 255}); y += 23 * s; }
+        y += 6 * s;
+        for (const auto& line : wrapText(fontBody, l.specialText, 18, pw)) { text(fontBody, line, px, y, 18, {210, 165, 255, 255}); y += 23 * s; }
+    } else {
+        const EnemyDef& e = ENEMIES[idx];
+        const EnemyLore& l = ENEMY_LORE[idx];
+        accent = {150, 255, 110, 255};
+        glowC(fontDisplay, e.name, px + textW(fontDisplay, e.name, 40, 4) / 2, y, 40, C_WHITEISH, alpha(accent, 0.4f), 4);
+        y += 52 * s;
+        std::snprintf(buf, sizeof buf, "FOUND IN: %s", l.habitat);
+        text(fontBody, buf, px, y, 20, accent, 3);
+        y += 38 * s;
+        for (const auto& line : wrapText(fontBody, l.bio, 20, pw)) { text(fontBody, line, px, y, 20, C_WHITEISH); y += 25 * s; }
+        y += 12 * s;
+        statBar(px, y, "THREAT", l.threat, C_RED); y += 34 * s;
+        std::snprintf(buf, sizeof buf, "%d HP   //   %d CONTACT DAMAGE   //   %d POINTS", e.hp, e.contactDamage, e.points);
+        text(fontBody, buf, px, y, 19, C_GOLD); y += 30 * s;
+        for (const auto& line : wrapText(fontBody, l.behaviour, 19, pw)) { text(fontBody, line, px, y, 19, {170, 190, 210, 255}); y += 24 * s; }
+    }
+    // Arrows
+    for (int k = 0; k < 2; k++) {
+        Rectangle rr = k ? right : left;
+        bool hover = CheckCollisionPointRec(m, rr);
+        DrawRectangleRounded(rr, 0.3f, 6, hover ? Color{20, 60, 90, 220} : Color{6, 14, 26, 160});
+        textC(fontDisplay, k ? ">" : "<", rr.x + rr.width / 2, rr.y + 12 * s, 30, hover ? C_WHITEISH : accent);
+    }
+    // Footer
+    const char* foot = select ? "A / D  choose     1 / 2 / 3  pose     DRAG  rotate     ENTER  deploy     ESC  back"
+                              : "A / D  browse     TAB  heroes / enemies     1 / 2 / 3  pose     DRAG  rotate     ESC  back";
+    textC(fontBody, foot, W / 2, H - 40 * s, 19, {150, 175, 195, 255}, 2);
+    if (select) {
+        Rectangle go = {W * 0.73f - 140 * s, H - 110 * s, 280 * s, 52 * s};
+        bool hover = CheckCollisionPointRec(m, go);
+        float pulse = 0.5f + 0.5f * sinf(a.time * 5);
+        DrawRectangleRounded(go, 0.3f, 6, hover ? alpha(accent, 0.5f) : Color{10, 30, 50, (unsigned char)(170 + 60 * pulse)});
+        DrawRectangleRoundedLinesEx(go, 0.3f, 6, 2 * s, accent);
+        textC(fontDisplay, "DEPLOY", go.x + go.width / 2, go.y + 13 * s, 24, C_WHITEISH, 5);
+        if ((confirmPressed() || (mouseTap(MOUSE_BUTTON_LEFT) && hover)) && a.modeTime > 0.15f) { a.audio.play(S_PICKUP, 0.6f, 1.2f); newRun(a); return; }
+    }
+    if (backPressed() && a.modeTime > 0.1f) g.mode = Title;
 }
 
 void makeWindowIcon() {
@@ -465,7 +692,7 @@ void frame(App& a, float dt) {
     if (keyTap(KEY_F11) || altEnter) { ToggleBorderlessWindowed(); keyTapped[KEY_ENTER] = false; }
     if (keyTap(KEY_M)) a.audio.toggleMute();
 
-    bool titleLike = g.mode == Title || g.mode == Help || g.mode == Story;
+    bool titleLike = g.mode == Title || g.mode == Help || g.mode == Story || g.mode == HeroSelect || g.mode == Characters;
     if (g.mode != a.lastMode) {
         if (g.mode == StageClear) { a.audio.play(S_CLEAR, 0.9f); a.stageKills[g.level] = g.kills; a.stageTime[g.level] = int(g.elapsed); }
         if (g.mode == Victory) { a.audio.play(S_CLEAR, 1.0f, 0.9f); a.stageKills[2] = g.kills; a.stageTime[2] = int(g.elapsed); a.audio.setTrack(3); }
@@ -503,7 +730,9 @@ void frame(App& a, float dt) {
     // ---- draw ----
     BeginDrawing();
     ClearBackground(BLACK);
-    renderWorld(a, view, vfx, true);
+    bool gallery = g.mode == HeroSelect || g.mode == Characters;
+    if (gallery) renderShowroom(a, g.mode == HeroSelect || a.galleryTab == 0, g.mode == HeroSelect ? a.selHero : a.galleryIndex);
+    else renderWorld(a, view, vfx, true);
     float s = ui(), W = float(GetScreenWidth()), H = float(GetScreenHeight());
     if (g.mode == Playing) { drawHUD(a); drawCrosshair(a); }
     else if (g.mode == Title) {
@@ -514,21 +743,26 @@ void frame(App& a, float dt) {
         textC(fontDisplay, "PROJECT  DOOM", W / 2, H * 0.13f + 128 * s, 34, alpha(C_CYAN, intro), 14);
         textC(fontBody, "2139  //  QUINN HART VS THE GEL", W / 2, H * 0.13f + 176 * s, 22, alpha(C_GOLD, intro), 4);
         DrawRectangleGradientV(0, int(H * 0.5f), int(W), int(H * 0.5f), {2, 6, 14, 0}, {2, 6, 14, 170});
-        panel(W / 2 - 200 * s, H * 0.56f - 20 * s, 400 * s, 248 * s, {4, 10, 22, 200});
-        const char* items[] = {"START MISSION", "STORY", "CONTROLS", "QUIT"};
-        int c = menu(a, items, 4, H * 0.56f);
-        if (c == 0) newRun(a);
+        panel(W / 2 - 200 * s, H * 0.52f - 20 * s, 400 * s, 300 * s, {4, 10, 22, 200});
+        const char* items[] = {"START MISSION", "STORY", "CHARACTERS", "CONTROLS", "QUIT"};
+        int c = menu(a, items, 5, H * 0.52f);
+        if (c == 0) { g.mode = HeroSelect; a.showYaw = -65; a.galleryPose = 1; }
         if (c == 1) g.mode = Story;
-        if (c == 2) g.mode = Help;
-        if (c == 3) a.quit = true;
+        if (c == 2) { g.mode = Characters; a.showYaw = -65; a.galleryPose = 1; }
+        if (c == 3) g.mode = Help;
+        if (c == 4) a.quit = true;
         text(fontBody, "v" GAME_VERSION, 16 * s, H - 34 * s, 18, {120, 140, 160, 255});
         std::string credit = "A game by Muhammad Musab Abdullah";
         text(fontBody, credit, W - textW(fontBody, credit, 18) - 16 * s, H - 34 * s, 18, {120, 140, 160, 255});
+    } else if (g.mode == HeroSelect) {
+        drawGallery(a, true, dt);
+    } else if (g.mode == Characters) {
+        drawGallery(a, false, dt);
     } else if (g.mode == Story) {
         dim(0.8f);
         drawStory(a);
         if (backPressed() && a.modeTime > 0.1f) g.mode = Title;
-        else if (confirmPressed() && a.modeTime > 0.1f) newRun(a);
+        else if (confirmPressed() && a.modeTime > 0.1f) g.mode = HeroSelect;
     } else if (g.mode == Help) {
         dim(0.75f);
         drawControls(a);
@@ -616,9 +850,23 @@ void capture(App& a, const char* dir) {
     a.game.mode = Story;
     for (int i = 0; i < 40; i++) frame(a, 1 / 30.0f);
     shot("story");
+    const char* heroShots[] = {"select_quinn", "select_kira", "select_marcus"};
+    for (int h = 0; h < HERO_COUNT; h++) {
+        a.game.mode = HeroSelect; a.selHero = h; a.galleryPose = h == 1 ? 2 : (h == 2 ? 3 : 1); a.showYaw = -65;
+        for (int i = 0; i < 20; i++) frame(a, 1 / 30.0f);
+        shot(heroShots[h]);
+    }
+    const int enemyShots[] = {Brute, Drone, Spitter, Warrior};
+    const char* enemyNames[] = {"enemy_brute", "enemy_drone", "enemy_spitter", "enemy_warrior"};
+    for (int k = 0; k < 4; k++) {
+        a.game.mode = Characters; a.galleryTab = 1; a.galleryIndex = enemyShots[k]; a.showYaw = -65;
+        for (int i = 0; i < 20; i++) frame(a, 1 / 30.0f);
+        shot(enemyNames[k]);
+    }
     a.game.mode = Title;
     for (int level = 0; level < 3; level++) {
-        newGame(a.game, 99); startStage(a, level);
+        int hero = level == 0 ? Kira : (level == 1 ? Marcus : Quinn);
+        newGame(a.game, 99, hero); startStage(a, level);
         const float starts[3] = {150, 1700, 1060};
         a.game.p.x = starts[level]; a.game.p.y = 480;
         for (int i = 0; i < a.game.enemyCount; i++) {
@@ -628,8 +876,9 @@ void capture(App& a, const char* dir) {
         a.game.p.weapon = 2;
         updateCamera(a, a.game, 0, true);
         for (int i = 0; i < 100; i++) {
-            a.game.p.hurt = 0;
+            a.game.p.hurt = i < 99 ? 3.0f : 0.0f; // invulnerable while staging the shot
             Input in; in.right = i > 40 && i < 52; in.attack = i == 80 || i == 97; in.aiming = true;
+            in.special = i == 70 && hero != Quinn;
             in.aimX = a.game.p.x + 300; in.aimY = a.game.p.y - 40;
             a.fx.aiming = true; a.fx.aimX = in.aimX; a.fx.aimY = in.aimY;
             if (i == 92) a.game.p.weapon = 1;
